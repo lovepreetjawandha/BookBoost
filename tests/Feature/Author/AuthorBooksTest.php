@@ -1,0 +1,365 @@
+<?php
+
+use App\Models\Book;
+use App\Models\PromotionOrder;
+use App\Models\PromotionPlan;
+use App\Models\User;
+use App\Services\PublicCatalogCache;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+
+function createAuthorBooksTestUser(string $role = User::ROLE_AUTHOR, string $name = 'Author User', string $prefix = 'author-crud'): User
+{
+    $user = new User([
+        'name' => $name,
+        'email' => $prefix.'-'.uniqid('', true).'@bookboost.test',
+        'password' => Hash::make('Password123!'),
+    ]);
+    $user->role = $role;
+    $user->save();
+
+    return $user;
+}
+
+function createAuthorBooksTestBook(User $author, array $overrides = []): Book
+{
+    return Book::create(array_merge([
+        'user_id' => $author->id,
+        'title' => 'Author Book '.uniqid('', true),
+        'description' => 'A detailed book description for testing.',
+        'cover_image' => null,
+        'price' => '19.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ], $overrides));
+}
+
+test('author_can_create_update_with_multipart_and_delete_own_book', function () {
+    Storage::fake('local');
+
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Primary Author', 'primary');
+    $otherAuthor = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Other Author', 'other');
+
+    $otherBook = createAuthorBooksTestBook($otherAuthor, ['title' => 'Other Author Book']);
+    $existingOwnBook = createAuthorBooksTestBook($author, ['title' => 'Existing Own Book']);
+
+    $token = $author->createToken('test')->plainTextToken;
+    $initialCacheVersion = PublicCatalogCache::version();
+
+    // Create with multipart cover image and HTML tags that must be stripped
+    $originalUpload = UploadedFile::fake()->image('malicious-client-name.png', 300, 450);
+
+    $createResponse = $this->withToken($token)->post('/api/author/books', [
+        'title' => '  <b>The Clockwork</b> <script>x</script>Atlas  ',
+        'description' => '<p>A thrilling <strong>steamboat</strong> adventure across uncharted islands.</p>',
+        'price' => '24.50',
+        'status' => Book::STATUS_PUBLISHED,
+        'cover_image' => $originalUpload,
+    ], ['Accept' => 'application/json']);
+
+    $createResponse->assertCreated()
+        ->assertJson([
+            'success' => true,
+            'data' => [
+                'title' => 'The Clockwork xAtlas',
+                'description' => 'A thrilling steamboat adventure across uncharted islands.',
+                'price' => '24.50',
+                'status' => Book::STATUS_PUBLISHED,
+                'author' => [
+                    'id' => $author->id,
+                    'name' => 'Primary Author',
+                ],
+            ],
+            'error' => null,
+            'meta' => null,
+        ]);
+
+    $createdBookId = $createResponse->json('data.id');
+    $createdBook = Book::findOrFail($createdBookId);
+    $firstCoverPath = $createdBook->cover_image;
+
+    expect($firstCoverPath)->toBeString()
+        ->and($firstCoverPath)->toMatch('/^covers\/[0-9a-f\-]{36}\.png$/')
+        ->and($firstCoverPath)->not->toContain('malicious-client-name')
+        ->and(Storage::disk('local')->exists($firstCoverPath))->toBeTrue()
+        ->and(PublicCatalogCache::version())->toBeGreaterThan($initialCacheVersion);
+
+    // List own books with pagination and zero N+1
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $listResponse = $this->withToken($token)->getJson('/api/author/books?per_page=10');
+    $queries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $listResponse->assertOk()
+        ->assertJson([
+            'success' => true,
+            'error' => null,
+        ])
+        ->assertJsonStructure([
+            'success',
+            'data',
+            'error',
+            'meta' => ['current_page', 'last_page', 'per_page', 'total'],
+        ]);
+
+    $returnedIds = collect($listResponse->json('data'))->pluck('id')->all();
+    expect($returnedIds)->toContain($createdBookId, $existingOwnBook->id)
+        ->and($returnedIds)->not->toContain($otherBook->id)
+        ->and(count($queries))->toBeLessThanOrEqual(6);
+
+    // Show own book
+    $this->withToken($token)->getJson("/api/author/books/{$createdBookId}")
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'data' => [
+                'id' => $createdBookId,
+                'title' => 'The Clockwork xAtlas',
+                'cover_url' => "/api/public/covers/{$createdBookId}",
+            ],
+            'error' => null,
+        ]);
+
+    // Update via POST + _method=PUT with new multipart cover image
+    $versionBeforeUpdate = PublicCatalogCache::version();
+    $replacementUpload = UploadedFile::fake()->image('new-cover.jpg', 320, 480);
+
+    $updateResponse = $this->withToken($token)->post("/api/author/books/{$createdBookId}", [
+        '_method' => 'PUT',
+        'title' => '<i>Updated Clockwork Atlas</i>',
+        'description' => '<p>Updated comprehensive description for the revised edition.</p>',
+        'price' => '29.99',
+        'status' => Book::STATUS_DRAFT,
+        'cover_image' => $replacementUpload,
+    ], ['Accept' => 'application/json']);
+
+    $updateResponse->assertOk()
+        ->assertJson([
+            'success' => true,
+            'data' => [
+                'id' => $createdBookId,
+                'title' => 'Updated Clockwork Atlas',
+                'description' => 'Updated comprehensive description for the revised edition.',
+                'price' => '29.99',
+                'status' => Book::STATUS_DRAFT,
+            ],
+            'error' => null,
+        ]);
+
+    $createdBook->refresh();
+    $secondCoverPath = $createdBook->cover_image;
+
+    expect($secondCoverPath)->toMatch('/^covers\/[0-9a-f\-]{36}\.jpg$/')
+        ->and($secondCoverPath)->not->toBe($firstCoverPath)
+        ->and(Storage::disk('local')->exists($firstCoverPath))->toBeFalse()
+        ->and(Storage::disk('local')->exists($secondCoverPath))->toBeTrue()
+        ->and(PublicCatalogCache::version())->toBeGreaterThan($versionBeforeUpdate);
+
+    // Update via PUT without cover_image preserves existing cover
+    $this->withToken($token)->putJson("/api/author/books/{$createdBookId}", [
+        'title' => 'Updated Without Cover Change',
+        'description' => 'Keeping the existing cover file intact on metadata update.',
+        'price' => '19.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertOk();
+
+    $createdBook->refresh();
+    expect($createdBook->cover_image)->toBe($secondCoverPath)
+        ->and(Storage::disk('local')->exists($secondCoverPath))->toBeTrue();
+
+    // Delete own book
+    $versionBeforeDelete = PublicCatalogCache::version();
+
+    $this->withToken($token)->deleteJson("/api/author/books/{$createdBookId}")
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'error' => null,
+        ]);
+
+    expect(Book::find($createdBookId))->toBeNull()
+        ->and(Storage::disk('local')->exists($secondCoverPath))->toBeFalse()
+        ->and(PublicCatalogCache::version())->toBeGreaterThan($versionBeforeDelete);
+});
+
+test('author_cannot_view_update_or_delete_another_authors_book', function () {
+    $owner = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Owner', 'idor-owner');
+    $intruder = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Intruder', 'idor-intruder');
+
+    $ownersBook = createAuthorBooksTestBook($owner, ['title' => 'Private Manuscript']);
+    $intruderToken = $intruder->createToken('test')->plainTextToken;
+
+    $this->withToken($intruderToken)->getJson("/api/author/books/{$ownersBook->id}")
+        ->assertStatus(403)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownersBook->id}", [
+        'title' => 'Hijacked Title',
+        'description' => 'Attempted unauthorized update payload.',
+        'price' => '1.00',
+    ])
+        ->assertStatus(403)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    $this->withToken($intruderToken)->post("/api/author/books/{$ownersBook->id}", [
+        '_method' => 'PUT',
+        'title' => 'Hijacked Multipart Title',
+        'description' => 'Attempted unauthorized multipart update.',
+        'price' => '1.00',
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(403)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    $this->withToken($intruderToken)->deleteJson("/api/author/books/{$ownersBook->id}")
+        ->assertStatus(403)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    expect(Book::find($ownersBook->id)?->title)->toBe('Private Manuscript');
+});
+
+test('admin_cannot_access_author_book_routes', function () {
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Book Author', 'admin-block-author');
+    $admin = createAuthorBooksTestUser(User::ROLE_ADMIN, 'Platform Admin', 'admin-block-admin');
+    $book = createAuthorBooksTestBook($author);
+
+    // Unauthenticated returns 401
+    $this->getJson('/api/author/books')->assertStatus(401);
+
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    $this->withToken($adminToken)->getJson('/api/author/books')->assertStatus(403);
+    $this->withToken($adminToken)->postJson('/api/author/books', [
+        'title' => 'Admin Book Attempt',
+        'description' => 'Admins should not create books on author routes.',
+        'price' => '10.00',
+    ])->assertStatus(403);
+    $this->withToken($adminToken)->getJson("/api/author/books/{$book->id}")->assertStatus(403);
+    $this->withToken($adminToken)->putJson("/api/author/books/{$book->id}", [
+        'title' => 'Admin Edit Attempt',
+        'description' => 'Admins should not edit books on author routes.',
+        'price' => '10.00',
+    ])->assertStatus(403);
+    $this->withToken($adminToken)->deleteJson("/api/author/books/{$book->id}")->assertStatus(403);
+});
+
+test('upload_rejects_non_image_or_spoofed_php_payload_and_oversized_files', function () {
+    Storage::fake('local');
+
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Upload Tester', 'upload-sec');
+    $token = $author->createToken('test')->plainTextToken;
+
+    // 1. Plain PHP payload renamed to .jpg
+    $spoofedPhp = UploadedFile::fake()->createWithContent('shell.jpg', '<?php system($_GET["cmd"]); ?>');
+
+    $this->withToken($token)->post('/api/author/books', [
+        'title' => 'Valid Book Title',
+        'description' => 'Valid description with more than ten characters.',
+        'price' => '12.50',
+        'cover_image' => $spoofedPhp,
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(422)
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['cover_image']])
+        ->assertJson(['success' => false]);
+
+    // 2. Polyglot JPEG magic bytes + PHP payload renamed to .jpg
+    $polyglotJpg = UploadedFile::fake()->createWithContent('polyglot.jpg', "\xFF\xD8\xFF\xE0\x00\x10JFIF<?php phpinfo(); ?>");
+
+    $this->withToken($token)->post('/api/author/books', [
+        'title' => 'Valid Book Title Two',
+        'description' => 'Valid description with more than ten characters.',
+        'price' => '12.50',
+        'cover_image' => $polyglotJpg,
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(422)
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['cover_image']])
+        ->assertJson(['success' => false]);
+
+    // 3. Oversized valid image (> 2048 KB)
+    $oversized = UploadedFile::fake()->image('huge.png', 100, 100)->size(2050);
+
+    $this->withToken($token)->post('/api/author/books', [
+        'title' => 'Valid Book Title Three',
+        'description' => 'Valid description with more than ten characters.',
+        'price' => '12.50',
+        'cover_image' => $oversized,
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(422)
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['cover_image']])
+        ->assertJson(['success' => false]);
+
+    // 4. Empty HTML tags after stripping fail min validation
+    $this->withToken($token)->postJson('/api/author/books', [
+        'title' => '<b></b>',
+        'description' => '<script></script>ok',
+        'price' => '-5',
+        'status' => 'archived',
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['title', 'description', 'price', 'status']]);
+});
+
+test('cannot_delete_book_that_has_paid_promotion_orders', function () {
+    Storage::fake('local');
+
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Promoted Author', 'promo-guard');
+    $token = $author->createToken('test')->plainTextToken;
+
+    $plan = PromotionPlan::create([
+        'name' => 'Test Plan',
+        'slug' => 'test-plan-'.uniqid('', true),
+        'price' => '49.00',
+        'description' => 'Test plan',
+        'duration_days' => 3,
+        'active' => true,
+    ]);
+
+    $coverPath = 'covers/protected-'.uniqid('', true).'.png';
+    Storage::disk('local')->put($coverPath, 'fake-png-bytes');
+
+    $paidBook = createAuthorBooksTestBook($author, ['cover_image' => $coverPath]);
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $paidBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => '49.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_paid_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    $this->withToken($token)->deleteJson("/api/author/books/{$paidBook->id}")
+        ->assertStatus(409)
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+            'error' => 'Cannot delete a book with paid promotion orders.',
+            'meta' => null,
+        ]);
+
+    expect(Book::find($paidBook->id))->not->toBeNull()
+        ->and(Storage::disk('local')->exists($coverPath))->toBeTrue();
+
+    // Pending promotion orders do NOT block deletion
+    $pendingBook = createAuthorBooksTestBook($author);
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $pendingBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => '49.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_pending_'.uniqid('', true),
+    ]);
+
+    $this->withToken($token)->deleteJson("/api/author/books/{$pendingBook->id}")
+        ->assertOk()
+        ->assertJson(['success' => true]);
+
+    expect(Book::find($pendingBook->id))->toBeNull();
+});

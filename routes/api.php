@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\AuthorBookController;
 use App\Http\Controllers\Api\CoverController;
 use App\Http\Controllers\Api\PublicBookController;
 use App\Http\Controllers\Api\PublicContactController;
@@ -29,6 +30,14 @@ Route::prefix('auth')->group(function (): void {
         Route::post('/logout', [AuthController::class, 'logout']);
         Route::get('/me', [AuthController::class, 'me']);
     });
+});
+
+Route::middleware(['auth:sanctum', 'role:author'])->prefix('author')->group(function (): void {
+    Route::get('/books', [AuthorBookController::class, 'index']);
+    Route::post('/books', [AuthorBookController::class, 'store']);
+    Route::get('/books/{book}', [AuthorBookController::class, 'show']);
+    Route::put('/books/{book}', [AuthorBookController::class, 'update']);
+    Route::delete('/books/{book}', [AuthorBookController::class, 'destroy']);
 });
 
 Route::get('/user', function (Request $request) {
