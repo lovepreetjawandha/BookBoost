@@ -1,6 +1,20 @@
 import { ref } from 'vue';
 import { extractApiError } from '../services/api';
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Validate whether an input string resembles a well-formed email address.
+ */
+export function isValidEmail(value) {
+    if (typeof value !== 'string') {
+        return false;
+    }
+
+    const trimmed = value.trim();
+    return trimmed.length > 0 && trimmed.length <= 255 && EMAIL_PATTERN.test(trimmed);
+}
+
 /**
  * Manage field-level and form-level validation errors from Laravel API responses.
  */
