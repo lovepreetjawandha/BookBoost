@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AuthorBookController;
 use App\Http\Controllers\Api\AuthorPromotionController;
@@ -48,6 +49,14 @@ Route::middleware(['auth:sanctum', 'role:author'])->prefix('author')->group(func
         Route::post('/checkout', [AuthorPromotionController::class, 'checkout']);
         Route::post('/orders/{order}/confirm', [AuthorPromotionController::class, 'confirm']);
     });
+});
+
+Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(function (): void {
+    Route::get('/authors', [AdminController::class, 'authors']);
+    Route::get('/orders', [AdminController::class, 'orders']);
+    Route::get('/inquiries', [AdminController::class, 'inquiries']);
+    Route::post('/inquiries/{inquiry}/reply', [AdminController::class, 'reply']);
+    Route::get('/subscribers', [AdminController::class, 'subscribers']);
 });
 
 Route::post('/webhooks/stripe', StripeWebhookController::class);
