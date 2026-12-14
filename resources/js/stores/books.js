@@ -1,0 +1,161 @@
+import { defineStore } from 'pinia';
+import { ref } from 'vue';
+import api from '../services/api';
+
+export const useBooksStore = defineStore('books', () => {
+    const featuredBooks = ref([]);
+    const featuredLoading = ref(false);
+
+    const publicBooks = ref([]);
+    const publicMeta = ref(null);
+    const publicLoading = ref(false);
+
+    const currentBook = ref(null);
+    const currentBookLoading = ref(false);
+
+    const authorBooks = ref([]);
+    const authorMeta = ref(null);
+    const authorLoading = ref(false);
+
+    async function fetchFeaturedBooks(search = '') {
+        featuredLoading.value = true;
+
+        try {
+            const params = { featured: 1 };
+            if (search && search.trim() !== '') {
+                params.search = search.trim();
+            }
+
+            const response = await api.get('/public/books', { params });
+            featuredBooks.value = response.data?.data ?? [];
+            return featuredBooks.value;
+        } finally {
+            featuredLoading.value = false;
+        }
+    }
+
+    async function fetchPublicBooks({ page = 1, per_page = 12, search = '' } = {}) {
+        publicLoading.value = true;
+
+        try {
+            const params = { page, per_page };
+            if (search && search.trim() !== '') {
+                params.search = search.trim();
+            }
+
+            const response = await api.get('/public/books', { params });
+            publicBooks.value = response.data?.data ?? [];
+            publicMeta.value = response.data?.meta ?? null;
+            return publicBooks.value;
+        } finally {
+            publicLoading.value = false;
+        }
+    }
+
+    async function fetchPublicBook(id) {
+        currentBookLoading.value = true;
+
+        try {
+            const response = await api.get(`/public/books/${id}`);
+            currentBook.value = response.data?.data ?? null;
+            return currentBook.value;
+        } finally {
+            currentBookLoading.value = false;
+        }
+    }
+
+    async function fetchAuthorBooks({ page = 1, per_page = 12 } = {}) {
+        authorLoading.value = true;
+
+        try {
+            const response = await api.get('/author/books', {
+                params: { page, per_page },
+            });
+            authorBooks.value = response.data?.data ?? [];
+            authorMeta.value = response.data?.meta ?? null;
+            return authorBooks.value;
+        } finally {
+            authorLoading.value = false;
+        }
+    }
+
+    async function fetchAuthorBook(id) {
+        currentBookLoading.value = true;
+
+        try {
+            const response = await api.get(`/author/books/${id}`);
+            currentBook.value = response.data?.data ?? null;
+            return currentBook.value;
+        } finally {
+            currentBookLoading.value = false;
+        }
+    }
+
+    async function createAuthorBook(formData) {
+        const response = await api.post('/author/books', formData);
+        const created = response.data?.data ?? null;
+
+        if (created) {
+            authorBooks.value = [created, ...authorBooks.value];
+        }
+
+        return created;
+    }
+
+    async function updateAuthorBook(id, payload) {
+        let response;
+
+        if (payload instanceof FormData) {
+            if (!payload.has('_method')) {
+                payload.append('_method', 'PUT');
+            }
+            response = await api.post(`/author/books/${id}`, payload);
+        } else {
+            response = await api.put(`/author/books/${id}`, payload);
+        }
+
+        const updated = response.data?.data ?? null;
+
+        if (updated) {
+            authorBooks.value = authorBooks.value.map((book) =>
+                book.id === updated.id ? updated : book,
+            );
+
+            if (currentBook.value?.id === updated.id) {
+                currentBook.value = updated;
+            }
+        }
+
+        return updated;
+    }
+
+    async function deleteAuthorBook(id) {
+        await api.delete(`/author/books/${id}`);
+        authorBooks.value = authorBooks.value.filter((book) => book.id !== Number(id));
+
+        if (currentBook.value?.id === Number(id)) {
+            currentBook.value = null;
+        }
+    }
+
+    return {
+        featuredBooks,
+        featuredLoading,
+        publicBooks,
+        publicMeta,
+        publicLoading,
+        currentBook,
+        currentBookLoading,
+        authorBooks,
+        authorMeta,
+        authorLoading,
+        fetchFeaturedBooks,
+        fetchPublicBooks,
+        fetchPublicBook,
+        fetchAuthorBooks,
+        fetchAuthorBook,
+        createAuthorBook,
+        updateAuthorBook,
+        deleteAuthorBook,
+    };
+});

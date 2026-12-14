@@ -1,11 +1,35 @@
-import axios from 'axios';
 import { createApp } from 'vue';
+import { createPinia } from 'pinia';
+import App from './App.vue';
+import router from './router';
+import { registerUnauthorizedHandler } from './services/api';
+import { useAuthStore } from './stores/auth';
+import { useToastStore } from './stores/toast';
+import '../css/app.css';
 
-window.axios = axios;
-window.axios.defaults.headers.common['X-Requested-With'] = 'XMLHttpRequest';
+const app = createApp(App);
+const pinia = createPinia();
 
-const mountEl = document.getElementById('app');
+app.use(pinia);
+app.use(router);
 
-if (mountEl) {
-    createApp({}).mount(mountEl);
-}
+registerUnauthorizedHandler(() => {
+    const authStore = useAuthStore(pinia);
+    const toastStore = useToastStore(pinia);
+    const hadSession = authStore.isAuthenticated || Boolean(authStore.token);
+
+    authStore.clearSession();
+
+    const currentRoute = router.currentRoute.value;
+    if (currentRoute?.meta?.requiresAuth) {
+        if (hadSession) {
+            toastStore.warning('Your session has expired. Please log in again.', 'Session expired');
+        }
+        router.push({
+            name: 'login',
+            query: { redirect: currentRoute.fullPath },
+        });
+    }
+});
+
+app.mount('#app');
