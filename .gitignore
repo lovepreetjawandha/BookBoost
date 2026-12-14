@@ -27,5 +27,16 @@ storage/logs/*
 !storage/logs/.gitignore
 
 .phpunit.result.cache
+/.phpunit.cache
+/auth.json
+*.log
+/.codex
+/.cursor/
+/.idea
+/.nova
+/.vscode
+/.zed
+/public/fonts-manifest.dev.json
+_ide_helper.php
 .DS_Store
 Thumbs.db
