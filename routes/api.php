@@ -1,8 +1,23 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CoverController;
+use App\Http\Controllers\Api\PublicBookController;
+use App\Http\Controllers\Api\PublicContactController;
+use App\Http\Controllers\Api\PublicNewsletterController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+
+Route::prefix('public')->group(function (): void {
+    Route::get('/books', [PublicBookController::class, 'index']);
+    Route::get('/books/{book}', [PublicBookController::class, 'show']);
+    Route::get('/covers/{book}', CoverController::class);
+
+    Route::middleware('throttle:public-forms')->group(function (): void {
+        Route::post('/newsletter', PublicNewsletterController::class);
+        Route::post('/contact', PublicContactController::class);
+    });
+});
 
 Route::prefix('auth')->group(function (): void {
     Route::middleware('throttle:auth')->group(function (): void {
