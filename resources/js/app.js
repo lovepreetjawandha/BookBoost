@@ -2,7 +2,7 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
 import router from './router';
-import { registerUnauthorizedHandler } from './services/api';
+import { registerRateLimitHandler, registerUnauthorizedHandler } from './services/api';
 import { useAuthStore } from './stores/auth';
 import { useToastStore } from './stores/toast';
 import '../css/app.css';
@@ -30,6 +30,11 @@ registerUnauthorizedHandler(() => {
             query: { redirect: currentRoute.fullPath },
         });
     }
+});
+
+registerRateLimitHandler((message) => {
+    const toastStore = useToastStore(pinia);
+    toastStore.error(message, 'Too many requests');
 });
 
 app.mount('#app');

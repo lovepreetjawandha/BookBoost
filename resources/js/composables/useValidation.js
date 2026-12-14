@@ -48,12 +48,13 @@ export function useValidation() {
 
     function setErrorsFromResponse(err, fallback = 'Please check the highlighted fields.') {
         const responseData = err?.response?.data;
-        const fieldErrors = responseData?.errors;
+        const fieldErrors = err?.validationErrors || responseData?.errors;
 
-        if (fieldErrors && typeof fieldErrors === 'object') {
+        if (fieldErrors && typeof fieldErrors === 'object' && Object.keys(fieldErrors).length > 0) {
             errors.value = { ...fieldErrors };
             generalError.value =
-                typeof responseData?.error === 'string' ? responseData.error : null;
+                err?.normalizedMessage ||
+                (typeof responseData?.error === 'string' ? responseData.error : null);
         } else {
             errors.value = {};
             generalError.value = extractApiError(err, fallback);
