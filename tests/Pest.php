@@ -16,7 +16,7 @@ use Tests\TestCase;
 
 pest()->extend(TestCase::class)
     ->use(DatabaseTransactions::class)
-    ->in('Feature');
+    ->in('Feature', 'Unit/Models');
 
 /*
 |--------------------------------------------------------------------------
