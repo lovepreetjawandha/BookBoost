@@ -1,0 +1,58 @@
+<?php
+
+namespace App\Actions\Orders;
+
+use App\Models\PromotionOrder;
+use App\Services\Contracts\PaymentGatewayInterface;
+use App\Services\PublicCatalogCache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Verifies a pending promotion order against the payment gateway and idempotently marks it paid.
+ */
+class ConfirmPromotionOrderAction
+{
+    public function __construct(private readonly PaymentGatewayInterface $paymentGateway) {}
+
+    /**
+     * Confirm order payment status with the gateway inside a locked transaction.
+     */
+    public function execute(PromotionOrder $order): PromotionOrder
+    {
+        return DB::transaction(function () use ($order): PromotionOrder {
+            $lockedOrder = PromotionOrder::query()
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->status === PromotionOrder::STATUS_PAID) {
+                return $lockedOrder;
+            }
+
+            if (! $lockedOrder->stripe_payment_intent_id) {
+                throw ValidationException::withMessages([
+                    'payment' => ['Order does not have an associated payment intent.'],
+                ]);
+            }
+
+            $intentStatus = $this->paymentGateway->retrievePaymentIntentStatus(
+                $lockedOrder->stripe_payment_intent_id
+            );
+
+            if ($intentStatus !== 'succeeded') {
+                throw ValidationException::withMessages([
+                    'payment' => ["Payment has not succeeded yet (status: {$intentStatus})."],
+                ]);
+            }
+
+            $lockedOrder->status = PromotionOrder::STATUS_PAID;
+            $lockedOrder->paid_at ??= now();
+            $lockedOrder->save();
+
+            PublicCatalogCache::forgetCatalog();
+
+            return $lockedOrder;
+        });
+    }
+}
