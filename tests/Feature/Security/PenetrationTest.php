@@ -312,6 +312,10 @@ test('sqli fuzz payloads and malformed search parameters are safely handled on p
         'title' => 'Parameterized Queries Handbook',
         'status' => Book::STATUS_PUBLISHED,
     ]);
+    $utf8Book = createPentestBook($author, [
+        'title' => 'Café Crème & 日本語文学',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
     $draft = createPentestBook($author, [
         'title' => 'Secret Unpublished Draft',
         'status' => Book::STATUS_DRAFT,
@@ -352,6 +356,23 @@ test('sqli fuzz payloads and malformed search parameters are safely handled on p
     $this->getJson('/api/public/books?search[]=foo&per_page[]=bar&page[]=baz')
         ->assertOk()
         ->assertJson(['success' => true, 'error' => null]);
+
+    // Valid multibyte UTF-8 queries (accented & CJK) match cleanly
+    foreach (['Café Crème', '日本語文学'] as $utf8Query) {
+        PublicCatalogCache::forgetCatalog();
+        $utf8Res = $this->getJson('/api/public/books?search='.urlencode($utf8Query));
+        $utf8Res->assertOk()
+            ->assertJson(['success' => true, 'error' => null]);
+        expect(collect($utf8Res->json('data'))->pluck('id')->all())->toContain($utf8Book->id);
+    }
+
+    // Malformed / invalid UTF-8 byte sequences must not trigger a 500 JsonException or charset error
+    foreach (['%FF%FE', '%C3%28', 'Café%FF%FE'] as $badUtf8Query) {
+        PublicCatalogCache::forgetCatalog();
+        $this->getJson('/api/public/books?search='.$badUtf8Query)
+            ->assertOk()
+            ->assertJson(['success' => true, 'error' => null]);
+    }
 
     expect(Book::count())->toBe($initialBookCount);
 });

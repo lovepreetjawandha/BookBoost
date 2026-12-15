@@ -48,7 +48,7 @@ class PublicCatalogCache
             self::version(),
             $dateString,
             $scope,
-            md5(json_encode($params, JSON_THROW_ON_ERROR))
+            md5(json_encode($params, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE))
         );
     }
 

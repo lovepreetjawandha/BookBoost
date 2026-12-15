@@ -26,7 +26,7 @@ class PublicBookController extends Controller
         $today = CarbonImmutable::today();
         $todayString = $today->toDateString();
         $rawSearch = $request->input('search');
-        $search = is_string($rawSearch) ? trim($rawSearch) : '';
+        $search = is_string($rawSearch) ? trim(mb_scrub($rawSearch, 'UTF-8')) : '';
         $featured = $request->boolean('featured');
         $rawPerPage = $request->input('per_page');
         $perPage = is_numeric($rawPerPage) ? max(1, min(50, (int) $rawPerPage)) : 12;
