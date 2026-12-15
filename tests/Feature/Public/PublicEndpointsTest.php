@@ -515,3 +515,191 @@ test('published_and_draft_cover_streaming_enforces_auth_headers_and_traversal_gu
             'meta' => null,
         ]);
 });
+
+test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', function () {
+    Storage::fake('local');
+
+    $owner = createPublicTestUser(User::ROLE_AUTHOR, 'ETag Author', 'etag-owner');
+    $path = 'covers/etag-'.uniqid('', true).'.png';
+    Storage::disk('local')->put($path, createMinimalPngBytes());
+
+    $book = createPublicTestBook($owner, [
+        'cover_image' => $path,
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $first = $this->get("/api/public/covers/{$book->id}");
+    $first->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    $etag = $first->headers->get('ETag');
+    $lastModified = $first->headers->get('Last-Modified');
+    $cacheControl = (string) $first->headers->get('Cache-Control');
+
+    expect($etag)->not->toBeNull()
+        ->and($etag)->toStartWith('"')
+        ->and($etag)->toEndWith('"')
+        ->and($lastModified)->not->toBeNull()
+        ->and($cacheControl)->toContain('public')
+        ->and($cacheControl)->toContain('max-age=86400');
+
+    // Exact ETag match returns 304 with empty body and preserved caching headers
+    $exactMatch = $this->withHeaders([
+        'If-None-Match' => $etag,
+    ])->get("/api/public/covers/{$book->id}");
+
+    $exactMatch->assertStatus(304)
+        ->assertHeader('ETag', $etag)
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $exactMatch->headers->get('Cache-Control'))->toContain('public')
+        ->and((string) $exactMatch->headers->get('Cache-Control'))->toContain('max-age=86400')
+        ->and($exactMatch->getContent())->toBe('');
+
+    // Comma-separated ETag list with weak W/ prefix returns 304
+    $listMatch = $this->withHeaders([
+        'If-None-Match' => '"stale-tag", W/'.$etag.', "another-tag"',
+    ])->get("/api/public/covers/{$book->id}");
+
+    $listMatch->assertStatus(304)
+        ->assertHeader('ETag', $etag)
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $listMatch->headers->get('Cache-Control'))->toContain('public')
+        ->and((string) $listMatch->headers->get('Cache-Control'))->toContain('max-age=86400')
+        ->and($listMatch->getContent())->toBe('');
+
+    // Wildcard If-None-Match returns 304
+    $wildcardMatch = $this->withHeaders([
+        'If-None-Match' => '*',
+    ])->get("/api/public/covers/{$book->id}");
+
+    $wildcardMatch->assertStatus(304)
+        ->assertHeader('ETag', $etag)
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect($wildcardMatch->getContent())->toBe('');
+
+    // Non-matching If-None-Match ignores If-Modified-Since and returns 200 with content
+    $mismatch = $this->withHeaders([
+        'If-None-Match' => '"different-etag"',
+        'If-Modified-Since' => $lastModified,
+    ])->get("/api/public/covers/{$book->id}");
+
+    $mismatch->assertOk();
+    expect($mismatch->streamedContent())->toBe(createMinimalPngBytes());
+
+    // Matching If-Modified-Since without If-None-Match returns 304
+    $this->flushHeaders();
+    $modifiedMatch = $this->withHeaders([
+        'If-Modified-Since' => $lastModified,
+    ])->get("/api/public/covers/{$book->id}");
+
+    $modifiedMatch->assertStatus(304)
+        ->assertHeader('ETag', $etag)
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $modifiedMatch->headers->get('Cache-Control'))->toContain('public')
+        ->and((string) $modifiedMatch->headers->get('Cache-Control'))->toContain('max-age=86400')
+        ->and($modifiedMatch->getContent())->toBe('');
+
+    // Older If-Modified-Since returns 200
+    $this->flushHeaders();
+    $olderDate = $this->withHeaders([
+        'If-Modified-Since' => 'Wed, 01 Jan 2020 00:00:00 GMT',
+    ])->get("/api/public/covers/{$book->id}");
+
+    $olderDate->assertOk();
+    expect($olderDate->streamedContent())->toBe(createMinimalPngBytes());
+});
+
+test('cover_controller_supports_x_accel_redirect_and_x_sendfile_drivers_while_enforcing_draft_auth', function () {
+    Storage::fake('local');
+
+    $owner = createPublicTestUser(User::ROLE_AUTHOR, 'Offload Owner', 'offload-owner');
+    $pubRelative = 'sub/pub-'.uniqid('', true).'.png';
+    $draftRelative = 'draft-'.uniqid('', true).'.png';
+    $pubPath = 'covers/'.$pubRelative;
+    $draftPath = 'covers/'.$draftRelative;
+
+    Storage::disk('local')->put($pubPath, createMinimalPngBytes());
+    Storage::disk('local')->put($draftPath, createMinimalPngBytes());
+
+    $publishedBook = createPublicTestBook($owner, [
+        'cover_image' => $pubPath,
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+    $draftBook = createPublicTestBook($owner, [
+        'cover_image' => $draftPath,
+        'status' => Book::STATUS_DRAFT,
+    ]);
+
+    $ownerToken = $owner->createToken('test')->plainTextToken;
+
+    // 1. x-accel driver
+    config()->set('bookboost.covers.driver', 'x-accel');
+    config()->set('bookboost.covers.x_accel_prefix', '/_internal_covers');
+
+    $accelPub = $this->get("/api/public/covers/{$publishedBook->id}");
+    $accelPub->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('X-Accel-Redirect', '/_internal_covers/'.$pubRelative)
+        ->assertHeaderMissing('X-Sendfile');
+    expect($accelPub->headers->get('ETag'))->not->toBeNull()
+        ->and((string) $accelPub->headers->get('Cache-Control'))->toContain('public')
+        ->and((string) $accelPub->headers->get('Cache-Control'))->toContain('max-age=86400')
+        ->and($accelPub->getContent())->toBe('');
+
+    app('auth')->forgetGuards();
+    $accelUnauthDraft = $this->get("/api/public/covers/{$draftBook->id}");
+    $accelUnauthDraft->assertStatus(404)
+        ->assertHeaderMissing('X-Accel-Redirect')
+        ->assertHeaderMissing('X-Sendfile');
+
+    app('auth')->forgetGuards();
+    $accelOwnerDraft = $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}");
+    $accelOwnerDraft->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('X-Accel-Redirect', '/_internal_covers/'.$draftRelative)
+        ->assertHeaderMissing('ETag')
+        ->assertHeaderMissing('X-Sendfile');
+    expect((string) $accelOwnerDraft->headers->get('Cache-Control'))->toContain('private')
+        ->and((string) $accelOwnerDraft->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($accelOwnerDraft->getContent())->toBe('');
+
+    // 2. x-sendfile driver
+    config()->set('bookboost.covers.driver', 'x-sendfile');
+
+    $expectedPubFullPath = realpath(Storage::disk('local')->path($pubPath));
+    $expectedDraftFullPath = realpath(Storage::disk('local')->path($draftPath));
+
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $sendfilePub = $this->get("/api/public/covers/{$publishedBook->id}");
+    $sendfilePub->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('X-Sendfile', $expectedPubFullPath)
+        ->assertHeaderMissing('X-Accel-Redirect');
+    expect($sendfilePub->headers->get('ETag'))->not->toBeNull()
+        ->and((string) $sendfilePub->headers->get('Cache-Control'))->toContain('public')
+        ->and((string) $sendfilePub->headers->get('Cache-Control'))->toContain('max-age=86400')
+        ->and($sendfilePub->getContent())->toBe('');
+
+    app('auth')->forgetGuards();
+    $sendfileUnauthDraft = $this->get("/api/public/covers/{$draftBook->id}");
+    $sendfileUnauthDraft->assertStatus(404)
+        ->assertHeaderMissing('X-Accel-Redirect')
+        ->assertHeaderMissing('X-Sendfile');
+
+    app('auth')->forgetGuards();
+    $sendfileOwnerDraft = $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}");
+    $sendfileOwnerDraft->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('X-Sendfile', $expectedDraftFullPath)
+        ->assertHeaderMissing('ETag')
+        ->assertHeaderMissing('X-Accel-Redirect');
+    expect((string) $sendfileOwnerDraft->headers->get('Cache-Control'))->toContain('private')
+        ->and((string) $sendfileOwnerDraft->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($sendfileOwnerDraft->getContent())->toBe('');
+});
