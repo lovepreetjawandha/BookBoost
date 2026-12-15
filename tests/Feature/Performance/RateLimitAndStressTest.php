@@ -59,11 +59,11 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
     $gateway = new FakePaymentGateway;
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
-    // 1. auth rate limiter (10/min per IP)
-    for ($i = 0; $i < 10; $i++) {
+    // 1. auth rate limiter (20/min per email + IP)
+    for ($i = 0; $i < 20; $i++) {
         $this->withServerVariables(['REMOTE_ADDR' => '10.201.1.10'])
             ->postJson('/api/auth/login', [
-                'email' => 'missing-'.$i.'@bookboost.test',
+                'email' => 'burst-auth@bookboost.test',
                 'password' => 'WrongPassword123!',
             ])
             ->assertStatus(401);
@@ -71,7 +71,7 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
 
     $this->withServerVariables(['REMOTE_ADDR' => '10.201.1.10'])
         ->postJson('/api/auth/login', [
-            'email' => 'missing-11@bookboost.test',
+            'email' => 'burst-auth@bookboost.test',
             'password' => 'WrongPassword123!',
         ])
         ->assertStatus(429)
@@ -84,24 +84,24 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
     // Separate IP is unaffected
     $this->withServerVariables(['REMOTE_ADDR' => '10.201.1.11'])
         ->postJson('/api/auth/login', [
-            'email' => 'missing-other@bookboost.test',
+            'email' => 'burst-auth@bookboost.test',
             'password' => 'WrongPassword123!',
         ])
         ->assertStatus(401);
 
-    // 2. public-forms rate limiter (10/min per IP across newsletter & contact)
-    for ($i = 0; $i < 10; $i++) {
+    // 2. public-forms rate limiter (15/min per email + IP across newsletter & contact)
+    for ($i = 0; $i < 15; $i++) {
         $this->withServerVariables(['REMOTE_ADDR' => '10.201.2.10'])
             ->postJson('/api/public/newsletter', [
-                'email' => "reader-{$i}-".uniqid('', true).'@bookboost.test',
+                'email' => 'burst-reader@bookboost.test',
             ])
-            ->assertStatus(201);
+            ->assertStatus($i === 0 ? 201 : 200);
     }
 
     $this->withServerVariables(['REMOTE_ADDR' => '10.201.2.10'])
         ->postJson('/api/public/contact', [
             'name' => 'Throttled Reader',
-            'email' => 'throttled@bookboost.test',
+            'email' => 'burst-reader@bookboost.test',
             'message' => 'This request should be throttled by public-forms limiter.',
         ])
         ->assertStatus(429)
@@ -114,7 +114,7 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
     // Separate IP is unaffected
     $this->withServerVariables(['REMOTE_ADDR' => '10.201.2.11'])
         ->postJson('/api/public/newsletter', [
-            'email' => 'reader-other-'.uniqid('', true).'@bookboost.test',
+            'email' => 'burst-reader-other@bookboost.test',
         ])
         ->assertStatus(201);
 
@@ -452,4 +452,89 @@ test('confirm and webhook replays preserve idempotency, paid_at timestamp, and c
         ->and($reloaded->status)->toBe(PromotionOrder::STATUS_PAID)
         ->and($reloaded->paid_at?->toISOString())->toBe($initialPaidAt)
         ->and(PublicCatalogCache::version())->toBe($versionAfterInitial);
+});
+
+test('nat_safe_rate_limiters_isolate_distinct_emails_per_email_ip_bucket_while_enforcing_ip_ceiling', function () {
+    // 1. Auth dual-bucket: 20 per (email + IP), 60 per IP ceiling
+    for ($i = 0; $i < 20; $i++) {
+        $email = $i % 2 === 0 ? 'alice@bookboost.test' : '  ALICE@BOOKBOOST.TEST ';
+        $this->withServerVariables(['REMOTE_ADDR' => '10.201.4.10'])
+            ->postJson('/api/auth/login', [
+                'email' => $email,
+                'password' => 'WrongPassword123!',
+            ])
+            ->assertStatus(401);
+    }
+
+    // 21st request for Alice on the same NAT IP is throttled
+    $this->withServerVariables(['REMOTE_ADDR' => '10.201.4.10'])
+        ->postJson('/api/auth/login', [
+            'email' => 'alice@bookboost.test',
+            'password' => 'WrongPassword123!',
+        ])
+        ->assertStatus(429);
+
+    // Bob on the exact same NAT IP is isolated in his own (email + IP) bucket
+    $this->withServerVariables(['REMOTE_ADDR' => '10.201.4.10'])
+        ->postJson('/api/auth/login', [
+            'email' => 'bob@bookboost.test',
+            'password' => 'WrongPassword123!',
+        ])
+        ->assertStatus(401);
+
+    // Exhaust the remaining IP ceiling (60 total allowed per IP: 21 already used on 10.201.4.10 -> 39 remaining)
+    for ($i = 0; $i < 39; $i++) {
+        $this->withServerVariables(['REMOTE_ADDR' => '10.201.4.10'])
+            ->postJson('/api/auth/login', [
+                'email' => "nat-user-{$i}@bookboost.test",
+                'password' => 'WrongPassword123!',
+            ])
+            ->assertStatus(401);
+    }
+
+    // 61st request on 10.201.4.10 hits the per-IP ceiling even with a brand-new email
+    $this->withServerVariables(['REMOTE_ADDR' => '10.201.4.10'])
+        ->postJson('/api/auth/login', [
+            'email' => 'brand-new-nat-user@bookboost.test',
+            'password' => 'WrongPassword123!',
+        ])
+        ->assertStatus(429);
+
+    // 2. Public-forms dual-bucket: 15 per (email + IP), 60 per IP ceiling
+    for ($i = 0; $i < 15; $i++) {
+        $this->withServerVariables(['REMOTE_ADDR' => '10.201.5.10'])
+            ->postJson('/api/public/newsletter', [
+                'email' => 'nat-reader-a@bookboost.test',
+            ])
+            ->assertStatus($i === 0 ? 201 : 200);
+    }
+
+    $this->withServerVariables(['REMOTE_ADDR' => '10.201.5.10'])
+        ->postJson('/api/public/newsletter', [
+            'email' => 'nat-reader-a@bookboost.test',
+        ])
+        ->assertStatus(429);
+
+    // Second reader on the same NAT IP is unaffected
+    $this->withServerVariables(['REMOTE_ADDR' => '10.201.5.10'])
+        ->postJson('/api/public/newsletter', [
+            'email' => 'nat-reader-b@bookboost.test',
+        ])
+        ->assertStatus(201);
+
+    // Exhaust remaining IP ceiling (16 used -> 44 remaining to reach 60/min IP ceiling)
+    for ($i = 0; $i < 44; $i++) {
+        $this->withServerVariables(['REMOTE_ADDR' => '10.201.5.10'])
+            ->postJson('/api/public/newsletter', [
+                'email' => "nat-reader-pool-{$i}@bookboost.test",
+            ])
+            ->assertStatus(201);
+    }
+
+    // 61st request from same NAT IP hits IP ceiling even with a fresh email
+    $this->withServerVariables(['REMOTE_ADDR' => '10.201.5.10'])
+        ->postJson('/api/public/newsletter', [
+            'email' => 'nat-reader-overflow@bookboost.test',
+        ])
+        ->assertStatus(429);
 });

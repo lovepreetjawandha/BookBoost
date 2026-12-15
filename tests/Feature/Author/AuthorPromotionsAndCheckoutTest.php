@@ -1,15 +1,21 @@
 <?php
 
+use App\Exceptions\BrevoDeliveryException;
+use App\Jobs\SendPromotionConfirmedEmailJob;
 use App\Models\Book;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
+use App\Services\BrevoMailerService;
 use App\Services\Contracts\PaymentGatewayInterface;
 use App\Services\PublicCatalogCache;
 use App\Services\StripePaymentService;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\Fakes\FakePaymentGateway;
 
 function createCheckoutTestUser(string $role = User::ROLE_AUTHOR, string $name = 'Checkout Author', string $prefix = 'promo-user'): User
@@ -611,4 +617,194 @@ test('confirm_promotion_order_checks_gateway_outside_database_transaction_and_sh
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
     expect($gatewayCalls)->toHaveCount(1);
+});
+
+test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transition', function () {
+    Queue::fake();
+
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $plans = ensureFourPromotionPlans();
+    $plan = $plans['weekend-spotlight'];
+
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Queue Receipt Author', 'queue-receipt');
+    $bookOne = createCheckoutTestBook($author, ['title' => 'Confirm Receipt Book']);
+    $bookTwo = createCheckoutTestBook($author, ['title' => 'Webhook Receipt Book']);
+    $bookThree = createCheckoutTestBook($author, ['title' => 'Failed Receipt Book']);
+    $token = $author->createToken('test')->plainTextToken;
+
+    $confirmCheckout = $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_id' => $bookOne->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ])->assertCreated();
+
+    $confirmOrderId = $confirmCheckout->json('data.order.id');
+    $confirmIntentId = $confirmCheckout->json('data.order.stripe_payment_intent_id');
+    $gateway->setIntentStatus($confirmIntentId, 'succeeded');
+
+    $webhookOrder = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $bookTwo->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_webhook_receipt_'.uniqid('', true),
+    ]);
+
+    $failedOrder = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $bookThree->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_failed_receipt_'.uniqid('', true),
+    ]);
+
+    Queue::assertNothingPushed();
+
+    // 1. First confirm transition dispatches receipt job once
+    $this->withToken($token)->postJson("/api/author/orders/{$confirmOrderId}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 1);
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, fn (SendPromotionConfirmedEmailJob $job): bool => $job->orderId === $confirmOrderId);
+
+    // Repeat confirm and duplicate webhook for the same paid order must NOT dispatch again
+    $this->withToken($token)->postJson("/api/author/orders/{$confirmOrderId}/confirm")->assertOk();
+    $confirmWebhookPayload = json_encode([
+        'id' => 'evt_confirm_dup',
+        'type' => 'payment_intent.succeeded',
+        'data' => ['object' => ['id' => $confirmIntentId, 'status' => 'succeeded']],
+    ], JSON_THROW_ON_ERROR);
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => 't=123,v1=valid',
+    ], $confirmWebhookPayload)->assertOk();
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 1);
+
+    // 2. First webhook paid transition for second order dispatches receipt job once
+    $webhookPayload = json_encode([
+        'id' => 'evt_webhook_receipt_ok',
+        'type' => 'payment_intent.succeeded',
+        'data' => ['object' => ['id' => $webhookOrder->stripe_payment_intent_id, 'status' => 'succeeded']],
+    ], JSON_THROW_ON_ERROR);
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => 't=123,v1=valid',
+    ], $webhookPayload)->assertOk();
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 2);
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, fn (SendPromotionConfirmedEmailJob $job): bool => $job->orderId === $webhookOrder->id);
+
+    // Replay webhook & confirm on second order must not dispatch again
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => 't=123,v1=valid',
+    ], $webhookPayload)->assertOk();
+    $this->withToken($token)->postJson("/api/author/orders/{$webhookOrder->id}/confirm")->assertOk();
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 2);
+
+    // 3. Failed payment webhook never dispatches receipt job
+    $failedPayload = json_encode([
+        'id' => 'evt_webhook_receipt_fail',
+        'type' => 'payment_intent.payment_failed',
+        'data' => ['object' => ['id' => $failedOrder->stripe_payment_intent_id, 'status' => 'requires_payment_method']],
+    ], JSON_THROW_ON_ERROR);
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => 't=123,v1=valid',
+    ], $failedPayload)->assertOk();
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 2);
+});
+
+test('send_promotion_confirmed_email_job_sends_brevo_receipt_and_skips_placeholder_in_testing_but_throws_in_production', function () {
+    $plans = ensureFourPromotionPlans();
+    $plan = $plans['weekend-spotlight'];
+
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Receipt Recipient', 'receipt-recipient');
+    $book = createCheckoutTestBook($author, ['title' => 'Midnight Meridian']);
+    $start = CarbonImmutable::today();
+    $end = $start->addDays(3);
+
+    $order = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $start,
+        'promotion_ends_at' => $end,
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_receipt_job_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    $job = new SendPromotionConfirmedEmailJob($order->id);
+    expect($job)->toBeInstanceOf(ShouldQueue::class)
+        ->and($job->tries)->toBe(3)
+        ->and($job->backoff)->toBe([10, 60]);
+
+    $mailer = app(BrevoMailerService::class);
+
+    Http::fake([
+        'https://api.brevo.com/v3/smtp/email' => Http::sequence()
+            ->push(['messageId' => '<receipt-ok>'], 201)
+            ->push(['message' => 'Brevo error'], 500),
+    ]);
+
+    // 1. Testing environment skips placeholder/blank key cleanly without HTTP calls
+    config()->set('services.brevo.api_key', 'test_brevo_key');
+    $job->handle($mailer);
+    Http::assertNothingSent();
+
+    config()->set('services.brevo.api_key', '');
+    $job->handle($mailer);
+    Http::assertNothingSent();
+
+    // 2. Production environment throws BrevoDeliveryException when key is blank/missing
+    $originalEnv = $this->app['env'];
+    $this->app['env'] = 'production';
+    try {
+        expect(fn () => $job->handle($mailer))->toThrow(BrevoDeliveryException::class);
+    } finally {
+        $this->app['env'] = $originalEnv;
+    }
+
+    // 3. Configured key sends formatted Brevo receipt email
+    config()->set('services.brevo.api_key', 'real-test-brevo-key');
+    config()->set('mail.from.address', 'receipts@bookboost.test');
+    config()->set('mail.from.name', 'BookBoost');
+
+    $job->handle($mailer);
+
+    Http::assertSent(function ($request) use ($author, $book, $plan, $start, $end): bool {
+        $payload = $request->data();
+        $html = (string) ($payload['htmlContent'] ?? '');
+        $text = (string) ($payload['textContent'] ?? '');
+
+        return $request->url() === 'https://api.brevo.com/v3/smtp/email'
+            && $request->header('api-key')[0] === 'real-test-brevo-key'
+            && ($payload['to'][0]['email'] ?? null) === $author->email
+            && ($payload['to'][0]['name'] ?? null) === $author->name
+            && str_contains((string) ($payload['subject'] ?? ''), 'Midnight Meridian')
+            && str_contains($html, $book->title)
+            && str_contains($html, $plan->name)
+            && str_contains($html, '$49.00')
+            && str_contains($html, $start->toDateString())
+            && str_contains($html, $end->toDateString())
+            && str_contains($text, $book->title)
+            && str_contains($text, '$49.00');
+    });
+
+    // 4. Upstream Brevo 500 throws BrevoDeliveryException so queue retries
+    expect(fn () => $job->handle($mailer))->toThrow(BrevoDeliveryException::class);
 });

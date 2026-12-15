@@ -4,7 +4,6 @@ namespace App\Actions\Orders;
 
 use App\Models\PromotionOrder;
 use App\Services\Contracts\PaymentGatewayInterface;
-use App\Services\PublicCatalogCache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -13,7 +12,10 @@ use Illuminate\Validation\ValidationException;
  */
 class ConfirmPromotionOrderAction
 {
-    public function __construct(private readonly PaymentGatewayInterface $paymentGateway) {}
+    public function __construct(
+        private readonly PaymentGatewayInterface $paymentGateway,
+        private readonly MarkPromotionOrderPaidAction $markPromotionOrderPaid,
+    ) {}
 
     /**
      * Confirm order payment status with the gateway before locking and marking the order paid.
@@ -46,17 +48,7 @@ class ConfirmPromotionOrderAction
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedOrder->status === PromotionOrder::STATUS_PAID) {
-                return $lockedOrder;
-            }
-
-            $lockedOrder->status = PromotionOrder::STATUS_PAID;
-            $lockedOrder->paid_at ??= now();
-            $lockedOrder->save();
-
-            PublicCatalogCache::forgetCatalog();
-
-            return $lockedOrder;
+            return $this->markPromotionOrderPaid->execute($lockedOrder);
         });
     }
 }

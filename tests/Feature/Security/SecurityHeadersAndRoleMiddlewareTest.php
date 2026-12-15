@@ -158,12 +158,12 @@ test('api exceptions render clean 403, 404, and 422 json envelopes', function ()
         ]);
 });
 
-test('rate limiters enforce auth (10/min), public-forms (10/min), and checkout (15/min) and render 429 envelope', function () {
+test('rate limiters enforce auth (20/min), public-forms (15/min), and checkout (15/min) and render 429 envelope', function () {
     Route::middleware(['api', 'throttle:auth'])->post('/api/_test/rate-auth', fn () => ApiResponse::successResponse(['ok' => true]));
     Route::middleware(['api', 'throttle:public-forms'])->post('/api/_test/rate-forms', fn () => ApiResponse::successResponse(['ok' => true]));
     Route::middleware(['api', 'throttle:checkout'])->post('/api/_test/rate-checkout', fn () => ApiResponse::successResponse(['ok' => true]));
 
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < 20; $i++) {
         $this->postJson('/api/_test/rate-auth')->assertOk();
     }
     $this->postJson('/api/_test/rate-auth')
@@ -174,7 +174,7 @@ test('rate limiters enforce auth (10/min), public-forms (10/min), and checkout (
             'meta' => null,
         ]);
 
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < 15; $i++) {
         $this->postJson('/api/_test/rate-forms')->assertOk();
     }
     $this->postJson('/api/_test/rate-forms')

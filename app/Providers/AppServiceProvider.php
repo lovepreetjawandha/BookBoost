@@ -24,16 +24,44 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        RateLimiter::for('auth', function (Request $request): Limit {
-            return Limit::perMinute(10)->by((string) $request->ip());
+        RateLimiter::for('auth', function (Request $request): array {
+            $ip = (string) ($request->ip() ?? 'unknown');
+            $emailKey = $this->extractRateLimitEmailKey($request);
+
+            return [
+                Limit::perMinute((int) config('bookboost.rate_limits.auth', 20))->by($emailKey.'|'.$ip),
+                Limit::perMinute((int) config('bookboost.rate_limits.auth_ip', 60))->by('ip:'.$ip),
+            ];
         });
 
-        RateLimiter::for('public-forms', function (Request $request): Limit {
-            return Limit::perMinute(10)->by((string) $request->ip());
+        RateLimiter::for('public-forms', function (Request $request): array {
+            $ip = (string) ($request->ip() ?? 'unknown');
+            $emailKey = $this->extractRateLimitEmailKey($request);
+
+            return [
+                Limit::perMinute((int) config('bookboost.rate_limits.public_forms', 15))->by($emailKey.'|'.$ip),
+                Limit::perMinute((int) config('bookboost.rate_limits.public_forms_ip', 60))->by('ip:'.$ip),
+            ];
         });
 
         RateLimiter::for('checkout', function (Request $request): Limit {
-            return Limit::perMinute(15)->by((string) ($request->user()?->id ?? $request->ip()));
+            return Limit::perMinute((int) config('bookboost.rate_limits.checkout', 15))
+                ->by((string) ($request->user()?->id ?? $request->ip() ?? 'unknown'));
         });
+    }
+
+    /**
+     * Normalize email input into a stable NAT-safe rate-limit bucket key.
+     */
+    private function extractRateLimitEmailKey(Request $request): string
+    {
+        $email = $request->input('email');
+        if (! is_string($email)) {
+            return 'anonymous';
+        }
+
+        $normalized = mb_strtolower(trim($email));
+
+        return $normalized !== '' ? $normalized : 'anonymous';
     }
 }

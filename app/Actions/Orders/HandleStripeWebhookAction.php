@@ -4,7 +4,6 @@ namespace App\Actions\Orders;
 
 use App\Models\PromotionOrder;
 use App\Services\Contracts\PaymentGatewayInterface;
-use App\Services\PublicCatalogCache;
 use Illuminate\Support\Facades\DB;
 use Stripe\Exception\SignatureVerificationException;
 use UnexpectedValueException;
@@ -14,7 +13,10 @@ use UnexpectedValueException;
  */
 class HandleStripeWebhookAction
 {
-    public function __construct(private readonly PaymentGatewayInterface $paymentGateway) {}
+    public function __construct(
+        private readonly PaymentGatewayInterface $paymentGateway,
+        private readonly MarkPromotionOrderPaidAction $markPromotionOrderPaid,
+    ) {}
 
     /**
      * Verify signature, parse webhook event, and update matching PromotionOrder state idempotently.
@@ -52,15 +54,11 @@ class HandleStripeWebhookAction
                 ->lockForUpdate()
                 ->first();
 
-            if (! $order || $order->status === PromotionOrder::STATUS_PAID) {
+            if (! $order) {
                 return;
             }
 
-            $order->status = PromotionOrder::STATUS_PAID;
-            $order->paid_at ??= now();
-            $order->save();
-
-            PublicCatalogCache::forgetCatalog();
+            $this->markPromotionOrderPaid->execute($order);
         });
     }
 
