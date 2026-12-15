@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { BookOpen, ReceiptText } from 'lucide-vue-next';
 import Pagination from '../../components/Pagination.vue';
@@ -48,6 +48,18 @@ function handlePageChange(page) {
     loadOrders(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+watch(
+    () => route.query,
+    (nextQuery) => {
+        const nextPage = Math.max(1, Number(nextQuery.page) || 1);
+        if (nextPage === currentPage.value) {
+            return;
+        }
+
+        loadOrders(nextPage);
+    },
+);
 
 onMounted(() => {
     loadOrders(currentPage.value);

@@ -112,7 +112,7 @@ onBeforeUnmount(() => {
                             v-model="replyMessage"
                             rows="5"
                             required
-                            maxlength="5000"
+                            maxlength="3000"
                             placeholder="Write your response to this inquiry..."
                             class="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#3B499B] focus:outline-none"
                         />
@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
                                 Sent via Brevo email delivery
                             </span>
                             <span class="text-xs text-[#64748B] tabular-nums">
-                                {{ replyMessage.length }} / 5000
+                                {{ replyMessage.length }} / 3000
                             </span>
                         </div>
                     </div>

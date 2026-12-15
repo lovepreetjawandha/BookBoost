@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AlertCircle, CheckCircle2, Inbox, Reply, X } from 'lucide-vue-next';
 import Pagination from '../../components/Pagination.vue';
@@ -88,6 +88,21 @@ function handlePageChange(page) {
     loadInquiries(page, statusFilter.value);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+watch(
+    () => route.query,
+    (nextQuery) => {
+        const nextStatus = normalizeStatusQuery(nextQuery.status);
+        const nextPage = Math.max(1, Number(nextQuery.page) || 1);
+
+        if (nextStatus === statusFilter.value && nextPage === currentPage.value) {
+            return;
+        }
+
+        actionAlert.value = null;
+        loadInquiries(nextPage, nextStatus);
+    },
+);
 
 function openReplyModal(inquiry) {
     if (inquiry.status !== 'pending') {

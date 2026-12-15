@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Mail } from 'lucide-vue-next';
 import Pagination from '../../components/Pagination.vue';
@@ -47,6 +47,18 @@ function handlePageChange(page) {
     loadSubscribers(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+watch(
+    () => route.query,
+    (nextQuery) => {
+        const nextPage = Math.max(1, Number(nextQuery.page) || 1);
+        if (nextPage === currentPage.value) {
+            return;
+        }
+
+        loadSubscribers(nextPage);
+    },
+);
 
 onMounted(() => {
     loadSubscribers(currentPage.value);
