@@ -1,5 +1,8 @@
 import axios from 'axios';
 
+const CSRF_FAILURE_MESSAGE =
+    'Your security session expired or browser cookies are blocked. Please enable cookies, refresh the page, and try again.';
+
 let unauthorizedHandler = null;
 let rateLimitHandler = null;
 let csrfCookiePromise = null;
@@ -119,12 +122,23 @@ api.interceptors.response.use(
                 delete error.config.headers['X-XSRF-TOKEN'];
             }
 
-            await ensureCsrfCookie();
+            try {
+                await ensureCsrfCookie();
+            } catch (csrfError) {
+                if (csrfError?.response?.status === 429) {
+                    return Promise.reject(csrfError);
+                }
+
+                error.normalizedMessage = CSRF_FAILURE_MESSAGE;
+                return Promise.reject(error);
+            }
 
             return api(error.config);
         }
 
-        if (status === 401 && !isAuthCredentialCall && !error?.config?.skipUnauthorizedHandler) {
+        if (status === 419) {
+            error.normalizedMessage = CSRF_FAILURE_MESSAGE;
+        } else if (status === 401 && !isAuthCredentialCall && !error?.config?.skipUnauthorizedHandler) {
             if (typeof unauthorizedHandler === 'function') {
                 unauthorizedHandler(error);
             }
@@ -157,6 +171,10 @@ api.interceptors.response.use(
 export function extractApiError(error, fallback = 'Something went wrong. Please try again.') {
     if (error?.normalizedMessage && typeof error.normalizedMessage === 'string') {
         return error.normalizedMessage;
+    }
+
+    if (error?.response?.status === 419) {
+        return CSRF_FAILURE_MESSAGE;
     }
 
     const data = error?.response?.data;
