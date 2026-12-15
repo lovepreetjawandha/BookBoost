@@ -35,10 +35,11 @@ class SecurityHeadersMiddleware
 
         $viteHttpOrigins = $isDev ? ' http://127.0.0.1:5173 http://localhost:5173' : '';
         $viteWsOrigins = $isDev ? ' ws://127.0.0.1:5173 ws://localhost:5173' : '';
+        $devScriptUnsafeInline = $isDev ? " 'unsafe-inline'" : '';
 
         return implode('; ', [
             "default-src 'self'",
-            "script-src 'self' https://js.stripe.com 'unsafe-inline'{$viteHttpOrigins}",
+            "script-src 'self' https://js.stripe.com{$devScriptUnsafeInline}{$viteHttpOrigins}",
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.bunny.net{$viteHttpOrigins}",
             "font-src 'self' https://fonts.gstatic.com https://fonts.bunny.net data:",
             "img-src 'self' data: blob:",

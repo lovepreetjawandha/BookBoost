@@ -11,6 +11,7 @@ import {
     Trash2,
     X,
 } from 'lucide-vue-next';
+import BookCoverImage from '../../components/BookCoverImage.vue';
 import ConfirmModal from '../../components/ConfirmModal.vue';
 import Pagination from '../../components/Pagination.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
@@ -299,15 +300,11 @@ onMounted(() => {
                             <td class="px-5 py-4">
                                 <div class="flex items-center gap-3.5">
                                     <div class="h-16 w-11 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
-                                        <img
-                                            v-if="book.cover_url"
+                                        <BookCoverImage
                                             :src="book.cover_url"
                                             :alt="`Cover for ${book.title}`"
-                                            class="h-full w-full object-cover"
+                                            :status="book.status"
                                         />
-                                        <div v-else class="flex h-full w-full items-center justify-center text-slate-400">
-                                            <BookOpen class="h-4 w-4" :stroke-width="1.5" />
-                                        </div>
                                     </div>
                                     <div class="min-w-0 max-w-xs">
                                         <p class="truncate font-serif text-base font-medium text-[#0F172A]">
@@ -390,15 +387,12 @@ onMounted(() => {
                 >
                     <div class="flex gap-3.5">
                         <div class="h-20 w-14 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
-                            <img
-                                v-if="book.cover_url"
+                            <BookCoverImage
                                 :src="book.cover_url"
                                 :alt="`Cover for ${book.title}`"
-                                class="h-full w-full object-cover"
+                                :status="book.status"
+                                icon-class="h-5 w-5"
                             />
-                            <div v-else class="flex h-full w-full items-center justify-center text-slate-400">
-                                <BookOpen class="h-5 w-5" :stroke-width="1.5" />
-                            </div>
                         </div>
 
                         <div class="min-w-0 flex-1">

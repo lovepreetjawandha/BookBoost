@@ -8,6 +8,7 @@ use App\Services\PublicCatalogCache;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 
@@ -217,6 +218,25 @@ test('author_cannot_view_update_or_delete_another_authors_book', function () {
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
+    // Invalid payload on another author's book must still return 403 before 422 validation
+    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownersBook->id}", [
+        'title' => '',
+        'description' => 'bad',
+        'price' => '-5',
+        'status' => 'bogus',
+    ])
+        ->assertStatus(403)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    $this->withToken($intruderToken)->post("/api/author/books/{$ownersBook->id}", [
+        '_method' => 'PUT',
+        'title' => '',
+        'description' => 'bad',
+        'price' => '-5',
+    ], ['Accept' => 'application/json'])
+        ->assertStatus(403)
+        ->assertJson(['success' => false, 'data' => null]);
+
     expect(Book::find($ownersBook->id)?->title)->toBe('Private Manuscript');
 });
 
@@ -362,4 +382,61 @@ test('cannot_delete_book_that_has_paid_promotion_orders', function () {
         ->assertJson(['success' => true]);
 
     expect(Book::find($pendingBook->id))->toBeNull();
+});
+
+test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_write_fails', function () {
+    Storage::fake('local');
+
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Lifecycle Author', 'cover-lifecycle');
+    $token = $author->createToken('test')->plainTextToken;
+
+    // 1. Store fails during DB create -> newly uploaded cover file must be cleaned up
+    Book::creating(function (): void {
+        throw new RuntimeException('Simulated DB create failure');
+    });
+
+    try {
+        $this->withToken($token)->post('/api/author/books', [
+            'title' => 'Failed Store Book',
+            'description' => 'Valid book description for failed store lifecycle test.',
+            'price' => '19.99',
+            'cover_image' => UploadedFile::fake()->image('store-fail.png', 200, 300),
+        ], ['Accept' => 'application/json'])
+            ->assertStatus(500);
+    } finally {
+        Event::forget('eloquent.creating: '.Book::class);
+    }
+
+    expect(Storage::disk('local')->allFiles('covers'))->toBeEmpty();
+
+    // 2. Update fails during DB update -> prior cover remains intact and replacement upload is deleted
+    $existingCoverPath = 'covers/existing-'.uniqid('', true).'.png';
+    Storage::disk('local')->put($existingCoverPath, 'original-cover-bytes');
+
+    $book = createAuthorBooksTestBook($author, [
+        'title' => 'Existing Cover Book',
+        'cover_image' => $existingCoverPath,
+    ]);
+
+    Book::updating(function (): void {
+        throw new RuntimeException('Simulated DB update failure');
+    });
+
+    try {
+        $this->withToken($token)->post("/api/author/books/{$book->id}", [
+            '_method' => 'PUT',
+            'title' => 'Attempted Replacement Title',
+            'description' => 'Valid book description for failed update lifecycle test.',
+            'price' => '24.99',
+            'cover_image' => UploadedFile::fake()->image('update-fail.png', 200, 300),
+        ], ['Accept' => 'application/json'])
+            ->assertStatus(500);
+    } finally {
+        Event::forget('eloquent.updating: '.Book::class);
+    }
+
+    expect(Storage::disk('local')->exists($existingCoverPath))->toBeTrue()
+        ->and(Storage::disk('local')->allFiles('covers'))->toBe([$existingCoverPath])
+        ->and($book->fresh()->title)->toBe('Existing Cover Book')
+        ->and($book->fresh()->cover_image)->toBe($existingCoverPath);
 });

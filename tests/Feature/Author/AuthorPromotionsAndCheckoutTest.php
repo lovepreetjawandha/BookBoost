@@ -93,7 +93,7 @@ function ensureFourPromotionPlans(): array
 test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amount', function () {
     expect($this->app->make(PaymentGatewayInterface::class))->toBeInstanceOf(StripePaymentService::class);
 
-    config()->set('services.stripe.key', 'pk_test_bookboost_123');
+    config()->set('services.stripe.key', 'pk_fake_bookboost_123');
     $gateway = new FakePaymentGateway;
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
@@ -151,7 +151,7 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
                     'amount' => '49.00',
                     'status' => PromotionOrder::STATUS_PENDING,
                 ],
-                'publishable_key' => 'pk_test_bookboost_123',
+                'publishable_key' => 'pk_fake_bookboost_123',
             ],
             'error' => null,
             'meta' => null,
@@ -545,11 +545,70 @@ test('stripe_webhook_rejects_invalid_signature_with_400_and_marks_paid_idempoten
     expect($pendingOrder->fresh()->status)->toBe(PromotionOrder::STATUS_PAID);
 
     // 7. Real StripePaymentService HMAC signature verification
-    config()->set('services.stripe.webhook_secret', 'whsec_test_bookboost_secret');
+    config()->set('services.stripe.webhook_secret', 'fake-stripe-webhook-secret');
     $stripeService = new StripePaymentService;
     $timestamp = time();
-    $signature = hash_hmac('sha256', "{$timestamp}.{$succeededPayload}", 'whsec_test_bookboost_secret');
+    $signature = hash_hmac('sha256', "{$timestamp}.{$succeededPayload}", 'fake-stripe-webhook-secret');
     $verifiedEvent = $stripeService->constructWebhookEvent($succeededPayload, "t={$timestamp},v1={$signature}");
     expect($verifiedEvent->type)->toBe('payment_intent.succeeded')
         ->and($verifiedEvent->data->object->id)->toBe($pendingOrder->stripe_payment_intent_id);
+});
+
+test('confirm_promotion_order_checks_gateway_outside_database_transaction_and_short_circuits_when_paid', function () {
+    $baselineTransactionLevel = DB::transactionLevel();
+    $gatewayCalls = [];
+
+    $spyGateway = new class($baselineTransactionLevel, $gatewayCalls) extends FakePaymentGateway
+    {
+        /** @var array<int, array{intent_id: string, tx_level: int}> */
+        private array $calls;
+
+        public function __construct(private readonly int $baselineLevel, array &$callsRef)
+        {
+            $this->calls = &$callsRef;
+        }
+
+        public function retrievePaymentIntentStatus(string $intentId): string
+        {
+            $this->calls[] = [
+                'intent_id' => $intentId,
+                'tx_level' => DB::transactionLevel(),
+            ];
+
+            return parent::retrievePaymentIntentStatus($intentId);
+        }
+    };
+
+    $this->app->instance(PaymentGatewayInterface::class, $spyGateway);
+
+    $plans = ensureFourPromotionPlans();
+    $plan = $plans['daily-feature-boost'];
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Lock Order Author', 'lock-order');
+    $book = createCheckoutTestBook($author, ['title' => 'Lock-Free Gateway Book']);
+    $token = $author->createToken('test')->plainTextToken;
+
+    $checkoutResponse = $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ])->assertCreated();
+
+    $orderId = $checkoutResponse->json('data.order.id');
+    $intentId = $checkoutResponse->json('data.order.stripe_payment_intent_id');
+    $spyGateway->setIntentStatus($intentId, 'succeeded');
+
+    $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
+
+    expect($gatewayCalls)->toHaveCount(1)
+        ->and($gatewayCalls[0]['intent_id'])->toBe($intentId)
+        ->and($gatewayCalls[0]['tx_level'])->toBe($baselineTransactionLevel);
+
+    // Subsequent confirm when order is already paid short-circuits before calling gateway
+    $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+        ->assertOk()
+        ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
+
+    expect($gatewayCalls)->toHaveCount(1);
 });

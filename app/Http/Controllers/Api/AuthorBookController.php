@@ -13,6 +13,8 @@ use App\Services\PublicCatalogCache;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Exposes author-scoped CRUD endpoints for managing their own books and cover images.
@@ -60,17 +62,22 @@ class AuthorBookController extends Controller
 
         $validated = $request->validated();
         $coverPath = $request->hasFile('cover_image')
-            ? $storeCoverImage->execute($request->file('cover_image'))
+            ? $storeCoverImage->storeOnly($request->file('cover_image'))
             : null;
 
-        $book = Book::create([
-            'user_id' => $request->user()->id,
-            'title' => $validated['title'],
-            'description' => $validated['description'],
-            'price' => $validated['price'],
-            'status' => $validated['status'] ?? Book::STATUS_PUBLISHED,
-            'cover_image' => $coverPath,
-        ]);
+        try {
+            $book = DB::transaction(fn (): Book => Book::create([
+                'user_id' => $request->user()->id,
+                'title' => $validated['title'],
+                'description' => $validated['description'],
+                'price' => $validated['price'],
+                'status' => $validated['status'] ?? Book::STATUS_PUBLISHED,
+                'cover_image' => $coverPath,
+            ]));
+        } catch (Throwable $e) {
+            $storeCoverImage->delete($coverPath);
+            throw $e;
+        }
 
         PublicCatalogCache::forgetCatalog();
 
@@ -115,14 +122,26 @@ class AuthorBookController extends Controller
             $attributes['status'] = $validated['status'];
         }
 
+        $previousCoverPath = $book->cover_image;
+        $newCoverPath = null;
+
         if ($request->hasFile('cover_image')) {
-            $attributes['cover_image'] = $storeCoverImage->execute(
-                $request->file('cover_image'),
-                $book->cover_image
-            );
+            $newCoverPath = $storeCoverImage->storeOnly($request->file('cover_image'));
+            $attributes['cover_image'] = $newCoverPath;
         }
 
-        $book->update($attributes);
+        try {
+            DB::transaction(function () use ($book, $attributes): void {
+                $book->update($attributes);
+            });
+        } catch (Throwable $e) {
+            $storeCoverImage->delete($newCoverPath);
+            throw $e;
+        }
+
+        if ($newCoverPath !== null && $previousCoverPath !== $newCoverPath) {
+            $storeCoverImage->delete($previousCoverPath);
+        }
 
         PublicCatalogCache::forgetCatalog();
 

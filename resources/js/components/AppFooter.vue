@@ -31,7 +31,7 @@ async function handleSubscribe() {
         }
     } catch (error) {
         const { message } = setErrorsFromResponse(error, 'Unable to subscribe right now.');
-        if (!getError('email')) {
+        if (error?.response?.status !== 429 && !getError('email')) {
             toastStore.error(message);
         }
     } finally {

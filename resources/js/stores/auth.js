@@ -67,9 +67,15 @@ export const useAuthStore = defineStore('auth', () => {
                 initialized.value = true;
                 return user.value;
             })
-            .catch(() => {
-                clearSession();
-                return null;
+            .catch((error) => {
+                const status = error?.response?.status;
+                if (status === 401 || status === 403) {
+                    clearSession();
+                    return null;
+                }
+
+                initialized.value = true;
+                return user.value;
             })
             .finally(() => {
                 loading.value = false;

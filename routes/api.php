@@ -9,7 +9,6 @@ use App\Http\Controllers\Api\PublicBookController;
 use App\Http\Controllers\Api\PublicContactController;
 use App\Http\Controllers\Api\PublicNewsletterController;
 use App\Http\Controllers\Api\StripeWebhookController;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('public')->group(function (): void {
@@ -60,7 +59,3 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
 });
 
 Route::post('/webhooks/stripe', StripeWebhookController::class);
-
-Route::get('/user', function (Request $request) {
-    return $request->user();
-})->middleware('auth:sanctum');

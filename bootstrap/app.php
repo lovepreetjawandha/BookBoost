@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\BrevoDeliveryException;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\SecurityHeadersMiddleware;
 use App\Support\ApiResponse;
@@ -7,6 +8,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -80,5 +82,20 @@ return Application::configure(basePath: dirname(__DIR__))
 
             return ApiResponse::errorResponse($e->getMessage() ?: 'Request failed.', $e->getStatusCode())
                 ->withHeaders($e->getHeaders());
+        });
+
+        $exceptions->render(function (Throwable $e, Request $request) use ($shouldRenderApiJson) {
+            if (
+                ! $shouldRenderApiJson($request)
+                || $e instanceof BrevoDeliveryException
+                || $e instanceof HttpResponseException
+            ) {
+                return null;
+            }
+
+            return ApiResponse::errorResponse(
+                config('app.debug') ? ($e->getMessage() ?: 'Internal server error.') : 'Internal server error.',
+                500
+            );
         });
     })->create();

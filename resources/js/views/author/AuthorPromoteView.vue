@@ -96,7 +96,7 @@ const canInitiateCheckout = computed(() =>
     Boolean(selectedPlan.value && selectedBook.value && promotionDate.value && !promotionsStore.checkoutLoading),
 );
 
-function teardownStripe() {
+function destroyStripeInstances() {
     if (paymentElementInstance) {
         try {
             paymentElementInstance.destroy();
@@ -108,6 +108,10 @@ function teardownStripe() {
 
     elementsInstance = null;
     stripeInstance = null;
+}
+
+function teardownStripe() {
+    destroyStripeInstances();
     stripeMounting.value = false;
     stripeReady.value = false;
     stripeLoadError.value = '';
@@ -206,6 +210,8 @@ function validateStepOne() {
 }
 
 async function mountStripeElements() {
+    destroyStripeInstances();
+
     const session = checkoutSession.value;
     if (!session?.publishable_key || !session?.client_secret) {
         stripeLoadError.value = 'Stripe checkout keys are missing from the server response. Please verify STRIPE_KEY configuration.';

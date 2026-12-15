@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
                     <input
                         id="catalog-search"
                         v-model="searchQuery"
-                        type="search"
+                        type="text"
                         placeholder="Search by title, author, or keyword..."
                         class="w-full rounded-md border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#3B499B] focus:outline-none"
                     />

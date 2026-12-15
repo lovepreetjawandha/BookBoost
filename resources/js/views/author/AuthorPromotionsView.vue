@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { BookOpen, Megaphone, ReceiptText } from 'lucide-vue-next';
+import { Megaphone, ReceiptText } from 'lucide-vue-next';
+import BookCoverImage from '../../components/BookCoverImage.vue';
 import Pagination from '../../components/Pagination.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
@@ -178,15 +179,11 @@ onMounted(() => {
                             <td class="px-5 py-4">
                                 <div class="flex items-center gap-3.5">
                                     <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
-                                        <img
-                                            v-if="order.book?.cover_url"
-                                            :src="order.book.cover_url"
-                                            :alt="`Cover for ${order.book.title}`"
-                                            class="h-full w-full object-cover"
+                                        <BookCoverImage
+                                            :src="order.book?.cover_url"
+                                            :alt="order.book?.title ? `Cover for ${order.book.title}` : 'Book cover'"
+                                            :status="order.book?.status"
                                         />
-                                        <div v-else class="flex h-full w-full items-center justify-center text-slate-400">
-                                            <BookOpen class="h-4 w-4" :stroke-width="1.5" />
-                                        </div>
                                     </div>
                                     <div class="min-w-0">
                                         <RouterLink
@@ -245,15 +242,11 @@ onMounted(() => {
                     <div class="flex items-start justify-between gap-3">
                         <div class="flex min-w-0 items-center gap-3">
                             <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
-                                <img
-                                    v-if="order.book?.cover_url"
-                                    :src="order.book.cover_url"
-                                    :alt="`Cover for ${order.book.title}`"
-                                    class="h-full w-full object-cover"
+                                <BookCoverImage
+                                    :src="order.book?.cover_url"
+                                    :alt="order.book?.title ? `Cover for ${order.book.title}` : 'Book cover'"
+                                    :status="order.book?.status"
                                 />
-                                <div v-else class="flex h-full w-full items-center justify-center text-slate-400">
-                                    <BookOpen class="h-4 w-4" :stroke-width="1.5" />
-                                </div>
                             </div>
                             <div class="min-w-0">
                                 <p class="truncate font-serif text-base font-medium text-[#0F172A]">

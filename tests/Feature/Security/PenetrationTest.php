@@ -58,7 +58,7 @@ function pentestMinimalPngBytes(): string
 }
 
 test('idor matrix blocks guest, admin, and cross-author access across author and admin routes', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-pentest-key');
+    config()->set('services.brevo.api_key', 'fake-brevo-pentest-key');
     config()->set('mail.from.address', 'noreply@bookboost.test');
     config()->set('mail.from.name', 'BookBoost');
     Http::fake([
@@ -230,7 +230,7 @@ test('mass assignment cannot escalate role during registration or reassign book 
 });
 
 test('stored xss payloads are stripped across contact, book, and admin reply inputs', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-pentest-xss');
+    config()->set('services.brevo.api_key', 'fake-brevo-pentest-xss');
     config()->set('mail.from.address', 'noreply@bookboost.test');
     config()->set('mail.from.name', 'BookBoost');
     Http::fake([
@@ -433,7 +433,7 @@ test('tampered stripe webhook signatures and malformed payloads are rejected wit
     ], JSON_THROW_ON_ERROR);
 
     // Test against real StripePaymentService HMAC verification
-    config()->set('services.stripe.webhook_secret', 'whsec_pentest_secret_value');
+    config()->set('services.stripe.webhook_secret', 'fake-stripe-pentest-secret');
     $this->app->instance(PaymentGatewayInterface::class, new StripePaymentService);
 
     // 1. Missing Stripe-Signature header
@@ -451,7 +451,7 @@ test('tampered stripe webhook signatures and malformed payloads are rejected wit
         ->assertJson(['success' => false, 'data' => null]);
 
     // 3. Valid HMAC computed for different payload (body tampering)
-    $forgedSignature = hash_hmac('sha256', "{$timestamp}.{\"tampered\":true}", 'whsec_pentest_secret_value');
+    $forgedSignature = hash_hmac('sha256', "{$timestamp}.{\"tampered\":true}", 'fake-stripe-pentest-secret');
     $this->call('POST', '/api/webhooks/stripe', [], [], [], [
         'CONTENT_TYPE' => 'application/json',
         'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$forgedSignature}",
@@ -460,7 +460,7 @@ test('tampered stripe webhook signatures and malformed payloads are rejected wit
 
     // 4. Malformed JSON with valid HMAC signature
     $malformedBody = '{not-valid-json';
-    $malformedSig = hash_hmac('sha256', "{$timestamp}.{$malformedBody}", 'whsec_pentest_secret_value');
+    $malformedSig = hash_hmac('sha256', "{$timestamp}.{$malformedBody}", 'fake-stripe-pentest-secret');
     $this->call('POST', '/api/webhooks/stripe', [], [], [], [
         'CONTENT_TYPE' => 'application/json',
         'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$malformedSig}",

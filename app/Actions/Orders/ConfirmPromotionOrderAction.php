@@ -16,10 +16,30 @@ class ConfirmPromotionOrderAction
     public function __construct(private readonly PaymentGatewayInterface $paymentGateway) {}
 
     /**
-     * Confirm order payment status with the gateway inside a locked transaction.
+     * Confirm order payment status with the gateway before locking and marking the order paid.
      */
     public function execute(PromotionOrder $order): PromotionOrder
     {
+        if ($order->status === PromotionOrder::STATUS_PAID) {
+            return $order;
+        }
+
+        if (! $order->stripe_payment_intent_id) {
+            throw ValidationException::withMessages([
+                'payment' => ['Order does not have an associated payment intent.'],
+            ]);
+        }
+
+        $intentStatus = $this->paymentGateway->retrievePaymentIntentStatus(
+            $order->stripe_payment_intent_id
+        );
+
+        if ($intentStatus !== 'succeeded') {
+            throw ValidationException::withMessages([
+                'payment' => ["Payment has not succeeded yet (status: {$intentStatus})."],
+            ]);
+        }
+
         return DB::transaction(function () use ($order): PromotionOrder {
             $lockedOrder = PromotionOrder::query()
                 ->whereKey($order->id)
@@ -28,22 +48,6 @@ class ConfirmPromotionOrderAction
 
             if ($lockedOrder->status === PromotionOrder::STATUS_PAID) {
                 return $lockedOrder;
-            }
-
-            if (! $lockedOrder->stripe_payment_intent_id) {
-                throw ValidationException::withMessages([
-                    'payment' => ['Order does not have an associated payment intent.'],
-                ]);
-            }
-
-            $intentStatus = $this->paymentGateway->retrievePaymentIntentStatus(
-                $lockedOrder->stripe_payment_intent_id
-            );
-
-            if ($intentStatus !== 'succeeded') {
-                throw ValidationException::withMessages([
-                    'payment' => ["Payment has not succeeded yet (status: {$intentStatus})."],
-                ]);
             }
 
             $lockedOrder->status = PromotionOrder::STATUS_PAID;

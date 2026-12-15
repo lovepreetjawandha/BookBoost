@@ -135,7 +135,7 @@ async function handleNewsletterSubmit() {
             error,
             'Unable to complete your subscription right now.',
         );
-        if (!getError('email')) {
+        if (error?.response?.status !== 429 && !getError('email')) {
             toastStore.error(message);
         }
     } finally {

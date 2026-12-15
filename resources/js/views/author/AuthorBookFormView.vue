@@ -9,6 +9,7 @@ import {
     Upload,
     X,
 } from 'lucide-vue-next';
+import BookCoverImage from '../../components/BookCoverImage.vue';
 import FormField from '../../components/FormField.vue';
 import { useValidation } from '../../composables/useValidation';
 import { extractApiError } from '../../services/api';
@@ -55,6 +56,7 @@ const form = reactive({
 });
 
 const existingCoverUrl = ref(null);
+const existingCoverStatus = ref('published');
 const selectedFile = ref(null);
 const previewObjectUrl = ref(null);
 const fileInputRef = ref(null);
@@ -81,7 +83,10 @@ function clearSelectedFile() {
 function resetFormState() {
     clearErrors();
     clearSelectedFile();
+    loadError.value = '';
+    loadingBook.value = false;
     existingCoverUrl.value = null;
+    existingCoverStatus.value = 'published';
     form.title = '';
     form.description = '';
     form.price = '';
@@ -199,6 +204,7 @@ async function loadExistingBook() {
         form.price = book.price !== undefined && book.price !== null ? String(book.price) : '';
         form.status = book.status === 'draft' ? 'draft' : 'published';
         existingCoverUrl.value = book.cover_url ?? null;
+        existingCoverStatus.value = form.status;
         document.title = `Edit ${book.title} — BookBoost`;
     } catch (error) {
         if (error?.response?.status === 404) {
@@ -341,19 +347,18 @@ onBeforeUnmount(() => {
                         </p>
 
                         <div class="mt-3 aspect-[3/4] overflow-hidden rounded-md border border-slate-200 bg-white">
-                            <img
-                                v-if="activeCoverPreview"
+                            <BookCoverImage
                                 :src="activeCoverPreview"
                                 :alt="form.title ? `Cover preview for ${form.title}` : 'Book cover preview'"
-                                class="h-full w-full object-cover"
-                            />
-                            <div
-                                v-else
-                                class="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center text-[#64748B]"
+                                :status="previewObjectUrl ? 'published' : existingCoverStatus"
+                                placeholder-class="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center text-[#64748B]"
+                                icon-class="h-8 w-8 text-slate-400"
                             >
-                                <BookOpen class="h-8 w-8 text-slate-400" :stroke-width="1.5" />
-                                <span class="text-xs">No cover uploaded</span>
-                            </div>
+                                <template #fallback>
+                                    <BookOpen class="h-8 w-8 text-slate-400" :stroke-width="1.5" />
+                                    <span class="text-xs">No cover uploaded</span>
+                                </template>
+                            </BookCoverImage>
                         </div>
 
                         <div class="mt-4">

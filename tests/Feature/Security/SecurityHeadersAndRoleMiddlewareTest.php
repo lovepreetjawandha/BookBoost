@@ -248,3 +248,66 @@ test('api response helper builds standard success and error envelopes', function
             'errors' => ['title' => ['Required']],
         ]);
 });
+
+test('production csp omits unsafe-inline and vite dev origins from script-src', function () {
+    Route::middleware('api')->get('/api/_test/security-headers-prod', function () {
+        return ApiResponse::successResponse(['ok' => true]);
+    });
+
+    $originalEnv = $this->app['env'];
+    $this->app['env'] = 'production';
+
+    try {
+        $response = $this->getJson('/api/_test/security-headers-prod')->assertOk();
+    } finally {
+        $this->app['env'] = $originalEnv;
+    }
+
+    $csp = (string) $response->headers->get('Content-Security-Policy');
+    expect($csp)->toMatch("/script-src 'self' https:\\/\\/js\\.stripe\\.com(?:;|$)/")
+        ->and($csp)->not->toContain('127.0.0.1:5173')
+        ->and($csp)->not->toContain('localhost:5173');
+});
+
+test('unexpected throwable on api route renders 500 json envelope and unused api user route is removed', function () {
+    $user = createSecurityTestUser(User::ROLE_AUTHOR);
+    Sanctum::actingAs($user);
+
+    $this->getJson('/api/user')
+        ->assertStatus(404)
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+            'meta' => null,
+        ]);
+
+    Route::middleware('api')->get('/api/_test/throw-error', function (): void {
+        throw new RuntimeException('Sensitive internal failure');
+    });
+
+    $originalDebug = config('app.debug');
+
+    try {
+        config()->set('app.debug', false);
+        $prodError = $this->getJson('/api/_test/throw-error');
+        $prodError->assertStatus(500)
+            ->assertExactJson([
+                'success' => false,
+                'data' => null,
+                'error' => 'Internal server error.',
+                'meta' => null,
+            ]);
+
+        config()->set('app.debug', true);
+        $debugError = $this->getJson('/api/_test/throw-error');
+        $debugError->assertStatus(500)
+            ->assertExactJson([
+                'success' => false,
+                'data' => null,
+                'error' => 'Sensitive internal failure',
+                'meta' => null,
+            ]);
+    } finally {
+        config()->set('app.debug', $originalDebug);
+    }
+});

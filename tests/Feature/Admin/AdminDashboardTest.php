@@ -134,7 +134,7 @@ test('admin_authors_returns_book_counts_accurately', function () {
 });
 
 test('admin_reply_sends_brevo_email_marks_replied_and_writes_admin_action_log', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-test-key-123');
+    config()->set('services.brevo.api_key', 'fake-brevo-api-key-123');
     config()->set('mail.from.address', 'lovepreetjawandha1234@gmail.com');
     config()->set('mail.from.name', 'Lovepreet');
 
@@ -182,7 +182,7 @@ test('admin_reply_sends_brevo_email_marks_replied_and_writes_admin_action_log', 
 
         return $request->url() === 'https://api.brevo.com/v3/smtp/email'
             && $request->method() === 'POST'
-            && $request->hasHeader('api-key', 'xkeysib-test-key-123')
+            && $request->hasHeader('api-key', 'fake-brevo-api-key-123')
             && $request->hasHeader('Accept', 'application/json')
             && ($data['sender']['name'] ?? null) === 'Lovepreet'
             && ($data['sender']['email'] ?? null) === 'lovepreetjawandha1234@gmail.com'
@@ -215,7 +215,7 @@ test('admin_reply_sends_brevo_email_marks_replied_and_writes_admin_action_log', 
 });
 
 test('brevo_api_failure_returns_502_and_leaves_inquiry_pending', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-test-key-123');
+    config()->set('services.brevo.api_key', 'fake-brevo-api-key-123');
     config()->set('mail.from.address', 'lovepreetjawandha1234@gmail.com');
     config()->set('mail.from.name', 'Lovepreet');
 
@@ -286,7 +286,7 @@ test('missing_brevo_api_key_returns_502_without_calling_brevo_or_updating_inquir
 });
 
 test('brevo_connection_exception_returns_502_and_leaves_inquiry_pending', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-test-key-123');
+    config()->set('services.brevo.api_key', 'fake-brevo-api-key-123');
     config()->set('mail.from.address', 'lovepreetjawandha1234@gmail.com');
     config()->set('mail.from.name', 'Lovepreet');
 
@@ -314,7 +314,7 @@ test('brevo_connection_exception_returns_502_and_leaves_inquiry_pending', functi
 });
 
 test('replying_to_already_replied_inquiry_returns_409', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-test-key-123');
+    config()->set('services.brevo.api_key', 'fake-brevo-api-key-123');
     Http::fake();
 
     $admin = createAdminTestUser(User::ROLE_ADMIN, 'Admin Conflict', 'conflict-admin');
@@ -479,7 +479,7 @@ test('admin_subscribers_returns_subscribers_ordered_by_subscribed_at_desc', func
 });
 
 test('admin_reply_validates_and_sanitizes_reply_message', function () {
-    config()->set('services.brevo.api_key', 'xkeysib-test-key-123');
+    config()->set('services.brevo.api_key', 'fake-brevo-api-key-123');
     config()->set('mail.from.address', 'lovepreetjawandha1234@gmail.com');
     config()->set('mail.from.name', 'Lovepreet');
     Http::fake([

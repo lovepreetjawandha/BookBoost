@@ -24,7 +24,7 @@
 
 ### For Admins (Admin Dashboard)
 - **Overview (`/admin`):** Quick operational summary across authors, orders, inquiries, and subscribers.
-- **Authors (`/admin/authors`):** View every registered author along with their published/total book count.
+- **Authors (`/admin/authors`):** View every registered author along with their total book count.
 - **Promotion Orders (`/admin/orders`):** Monitor all promotion orders across the platform, including author, book, plan, amount, and payment status.
 - **Newsletter Subscribers (`/admin/subscribers`):** View newsletter sign-ups ordered from newest to oldest.
 - **Contact Inquiries & Brevo Replies (`/admin/inquiries`):** Read reader and author inquiries and send real email replies through the **Brevo** transactional email API. Each reply is recorded in `admin_action_logs`, and an already-replied inquiry cannot be replied to twice.

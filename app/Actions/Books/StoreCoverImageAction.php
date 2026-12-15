@@ -19,9 +19,9 @@ class StoreCoverImageAction
     ];
 
     /**
-     * Store an uploaded cover image with a UUID filename and delete any replaceable prior cover.
+     * Store an uploaded cover image with a UUID filename without deleting any prior cover.
      */
-    public function execute(UploadedFile $file, ?string $previousCoverPath = null): string
+    public function storeOnly(UploadedFile $file): string
     {
         $mime = $file->getMimeType();
         $extension = self::MIME_EXTENSION_MAP[$mime ?? ''] ?? $file->guessExtension() ?? 'jpg';
@@ -33,6 +33,16 @@ class StoreCoverImageAction
         if ($storedPath === false) {
             throw new RuntimeException('Failed to store uploaded cover image.');
         }
+
+        return $storedPath;
+    }
+
+    /**
+     * Store an uploaded cover image with a UUID filename and delete any replaceable prior cover.
+     */
+    public function execute(UploadedFile $file, ?string $previousCoverPath = null): string
+    {
+        $storedPath = $this->storeOnly($file);
 
         if ($previousCoverPath !== $storedPath) {
             $this->delete($previousCoverPath);

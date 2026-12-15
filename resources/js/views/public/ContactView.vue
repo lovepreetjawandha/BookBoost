@@ -98,7 +98,10 @@ async function handleSubmit() {
             error,
             'Unable to send your message right now.',
         );
-        if (Object.keys(error?.validationErrors || {}).length === 0) {
+        if (
+            error?.response?.status !== 429 &&
+            Object.keys(error?.validationErrors || {}).length === 0
+        ) {
             toastStore.error(message);
         }
     } finally {

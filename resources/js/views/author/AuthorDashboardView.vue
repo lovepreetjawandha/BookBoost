@@ -10,6 +10,7 @@ import {
     ReceiptText,
     Sparkles,
 } from 'lucide-vue-next';
+import BookCoverImage from '../../components/BookCoverImage.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { useAuthStore } from '../../stores/auth';
@@ -306,15 +307,11 @@ onMounted(() => {
                         >
                             <div class="flex min-w-0 items-center gap-3.5">
                                 <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
-                                    <img
-                                        v-if="book.cover_url"
+                                    <BookCoverImage
                                         :src="book.cover_url"
                                         :alt="`Cover for ${book.title}`"
-                                        class="h-full w-full object-cover"
+                                        :status="book.status"
                                     />
-                                    <div v-else class="flex h-full w-full items-center justify-center text-slate-400">
-                                        <BookOpen class="h-4 w-4" :stroke-width="1.5" />
-                                    </div>
                                 </div>
                                 <div class="min-w-0">
                                     <p class="truncate text-sm font-medium text-[#0F172A]">
