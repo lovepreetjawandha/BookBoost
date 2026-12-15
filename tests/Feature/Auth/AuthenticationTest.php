@@ -49,6 +49,28 @@ test('author_can_register_and_role_escalation_is_blocked', function () {
         ->and(Hash::check('Password123!', $user->password))->toBeTrue();
 });
 
+test('register_strips_html_tags_from_name_and_rejects_tag_only_names', function () {
+    $email = 'xss-name-'.uniqid('', true).'@bookboost.test';
+
+    $response = $this->postJson('/api/auth/register', [
+        'name' => '<script>alert(1)</script>Jane <b>Author</b>',
+        'email' => $email,
+        'password' => 'Password123!',
+        'password_confirmation' => 'Password123!',
+    ]);
+
+    $response->assertCreated()
+        ->assertJsonPath('data.user.name', 'alert(1)Jane Author');
+
+    $this->postJson('/api/auth/register', [
+        'name' => '<script></script>',
+        'email' => 'tag-only-'.uniqid('', true).'@bookboost.test',
+        'password' => 'Password123!',
+        'password_confirmation' => 'Password123!',
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['name']]);
+});
+
 test('user_can_login_and_fetch_profile', function () {
     $email = 'login-'.uniqid('', true).'@bookboost.test';
 
