@@ -18,6 +18,7 @@ import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { useBooksStore } from '../../stores/books';
 import { useToastStore } from '../../stores/toast';
+import { authorBookEditRoute, authorPromoteRoute, bookDetailRoute } from '../../utils/bookRoutes';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const route = useRoute();
@@ -87,7 +88,7 @@ function closeDeleteModal() {
 }
 
 async function confirmDeleteBook() {
-    if (!bookToDelete.value || deleting.value) {
+    if (!bookToDelete.value?.public_token || deleting.value) {
         return;
     }
 
@@ -96,7 +97,7 @@ async function confirmDeleteBook() {
     conflictError.value = '';
 
     try {
-        await booksStore.deleteAuthorBook(target.id);
+        await booksStore.deleteAuthorBook(target.public_token);
         deleteModalOpen.value = false;
         bookToDelete.value = null;
         toastStore.success(`"${target.title}" was deleted.`, 'Book deleted');
@@ -294,7 +295,7 @@ onMounted(() => {
                     <tbody class="divide-y divide-slate-100">
                         <tr
                             v-for="book in booksStore.authorBooks"
-                            :key="book.id"
+                            :key="book.public_token ?? book.id"
                             class="transition hover:bg-slate-50/60"
                         >
                             <td class="px-5 py-4">
@@ -340,8 +341,8 @@ onMounted(() => {
                             <td class="px-5 py-4 text-right align-middle">
                                 <div class="inline-flex items-center justify-end gap-2">
                                     <RouterLink
-                                        v-if="book.status === 'published'"
-                                        :to="{ name: 'books.show', params: { id: book.id } }"
+                                        v-if="book.status === 'published' && bookDetailRoute(book)"
+                                        :to="bookDetailRoute(book)"
                                         title="View public listing"
                                         class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A]"
                                     >
@@ -350,14 +351,15 @@ onMounted(() => {
                                     </RouterLink>
                                     <RouterLink
                                         v-if="book.status === 'published'"
-                                        :to="{ name: 'author.promote', query: { book_id: book.id } }"
+                                        :to="authorPromoteRoute(book)"
                                         class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#3B499B] transition hover:bg-slate-50"
                                     >
                                         <Megaphone class="h-3.5 w-3.5" :stroke-width="1.5" />
                                         <span>Promote</span>
                                     </RouterLink>
                                     <RouterLink
-                                        :to="{ name: 'author.books.edit', params: { id: book.id } }"
+                                        v-if="authorBookEditRoute(book)"
+                                        :to="authorBookEditRoute(book)"
                                         class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
                                     >
                                         <Pencil class="h-3.5 w-3.5 text-[#475569]" :stroke-width="1.5" />
@@ -382,7 +384,7 @@ onMounted(() => {
             <div class="space-y-4 md:hidden">
                 <article
                     v-for="book in booksStore.authorBooks"
-                    :key="book.id"
+                    :key="book.public_token ?? book.id"
                     class="rounded-lg border border-slate-200 bg-white p-4"
                 >
                     <div class="flex gap-3.5">
@@ -426,22 +428,23 @@ onMounted(() => {
                     <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                         <RouterLink
                             v-if="book.status === 'published'"
-                            :to="{ name: 'author.promote', query: { book_id: book.id } }"
+                            :to="authorPromoteRoute(book)"
                             class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#3B499B] transition hover:bg-slate-50"
                         >
                             <Megaphone class="h-3.5 w-3.5" :stroke-width="1.5" />
                             <span>Promote</span>
                         </RouterLink>
                         <RouterLink
-                            :to="{ name: 'author.books.edit', params: { id: book.id } }"
+                            v-if="authorBookEditRoute(book)"
+                            :to="authorBookEditRoute(book)"
                             class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
                         >
                             <Pencil class="h-3.5 w-3.5 text-[#475569]" :stroke-width="1.5" />
                             <span>Edit</span>
                         </RouterLink>
                         <RouterLink
-                            v-if="book.status === 'published'"
-                            :to="{ name: 'books.show', params: { id: book.id } }"
+                            v-if="book.status === 'published' && bookDetailRoute(book)"
+                            :to="bookDetailRoute(book)"
                             class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#475569] transition hover:bg-slate-50"
                         >
                             <ExternalLink class="h-3.5 w-3.5" :stroke-width="1.5" />

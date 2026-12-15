@@ -16,6 +16,7 @@ import { extractApiError } from '../../services/api';
 import { useAuthStore } from '../../stores/auth';
 import { useBooksStore } from '../../stores/books';
 import { usePromotionsStore } from '../../stores/promotions';
+import { authorBookEditRoute, authorPromoteRoute } from '../../utils/bookRoutes';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const authStore = useAuthStore();
@@ -302,7 +303,7 @@ onMounted(() => {
                     <ul v-else class="divide-y divide-slate-100">
                         <li
                             v-for="book in recentBooks"
-                            :key="book.id"
+                            :key="book.public_token ?? book.id"
                             class="flex items-center justify-between gap-4 px-5 py-3.5"
                         >
                             <div class="flex min-w-0 items-center gap-3.5">
@@ -334,13 +335,14 @@ onMounted(() => {
                             <div class="flex shrink-0 items-center gap-2">
                                 <RouterLink
                                     v-if="book.status === 'published'"
-                                    :to="{ name: 'author.promote', query: { book_id: book.id } }"
+                                    :to="authorPromoteRoute(book)"
                                     class="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#3B499B] transition hover:bg-slate-50"
                                 >
                                     Promote
                                 </RouterLink>
                                 <RouterLink
-                                    :to="{ name: 'author.books.edit', params: { id: book.id } }"
+                                    v-if="authorBookEditRoute(book)"
+                                    :to="authorBookEditRoute(book)"
                                     class="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A]"
                                 >
                                     Edit
@@ -383,12 +385,12 @@ onMounted(() => {
                     <ul v-else class="divide-y divide-slate-100">
                         <li
                             v-for="order in recentOrders"
-                            :key="order.id"
+                            :key="order.public_token ?? order.id"
                             class="flex items-center justify-between gap-4 px-5 py-3.5"
                         >
                             <div class="min-w-0">
                                 <p class="truncate text-sm font-medium text-[#0F172A]">
-                                    {{ order.book?.title || `Book #${order.book_id}` }}
+                                    {{ order.book?.title || 'Selected book' }}
                                 </p>
                                 <p class="mt-0.5 text-xs text-[#475569] tabular-nums">
                                     {{ order.plan?.name || 'Promotion plan' }}

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import api from '../services/api';
+import api from '../services/api.js';
 
 export const useAdminStore = defineStore('admin', () => {
     const authors = ref([]);
@@ -69,18 +69,21 @@ export const useAdminStore = defineStore('admin', () => {
         }
     }
 
-    async function replyToInquiry(inquiryId, replyMessage) {
+    async function replyToInquiry(inquiryToken, replyMessage) {
         replyLoading.value = true;
 
         try {
-            const response = await api.post(`/admin/inquiries/${inquiryId}/reply`, {
-                reply_message: replyMessage,
-            });
+            const response = await api.post(
+                `/admin/inquiries/${encodeURIComponent(inquiryToken)}/reply`,
+                {
+                    reply_message: replyMessage,
+                },
+            );
             const updated = response.data?.data ?? null;
 
             if (updated) {
                 inquiries.value = inquiries.value.map((inquiry) =>
-                    inquiry.id === updated.id ? updated : inquiry,
+                    inquiry.public_token === updated.public_token ? updated : inquiry,
                 );
             }
 

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import api from '../services/api';
+import api from '../services/api.js';
 
 export const usePromotionsStore = defineStore('promotions', () => {
     const plans = ref([]);
@@ -40,12 +40,12 @@ export const usePromotionsStore = defineStore('promotions', () => {
         }
     }
 
-    async function createCheckout({ book_id, plan_id, promotion_date }) {
+    async function createCheckout({ book_token, plan_id, promotion_date }) {
         checkoutLoading.value = true;
 
         try {
             const response = await api.post('/author/checkout', {
-                book_id,
+                book_token,
                 plan_id,
                 promotion_date,
             });
@@ -55,16 +55,18 @@ export const usePromotionsStore = defineStore('promotions', () => {
         }
     }
 
-    async function confirmOrder(orderId) {
+    async function confirmOrder(orderToken) {
         confirmLoading.value = true;
 
         try {
-            const response = await api.post(`/author/orders/${orderId}/confirm`);
+            const response = await api.post(
+                `/author/orders/${encodeURIComponent(orderToken)}/confirm`,
+            );
             const updatedOrder = response.data?.data ?? null;
 
             if (updatedOrder) {
                 orders.value = orders.value.map((order) =>
-                    order.id === updatedOrder.id ? updatedOrder : order,
+                    order.public_token === updatedOrder.public_token ? updatedOrder : order,
                 );
             }
 

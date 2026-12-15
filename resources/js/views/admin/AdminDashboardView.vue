@@ -324,12 +324,12 @@ onMounted(() => {
                     <ul v-else class="divide-y divide-slate-100">
                         <li
                             v-for="order in recentOrders"
-                            :key="order.id"
+                            :key="order.public_token ?? order.id"
                             class="flex items-center justify-between gap-4 px-5 py-3.5"
                         >
                             <div class="min-w-0">
                                 <p class="truncate text-sm font-medium text-[#0F172A]">
-                                    {{ order.book?.title || `Book #${order.book_id}` }}
+                                    {{ order.book?.title || 'Selected book' }}
                                 </p>
                                 <p class="mt-0.5 truncate text-xs text-[#475569] tabular-nums">
                                     {{ order.user?.name || 'Author' }} · {{ order.plan?.name || 'Plan' }}
@@ -374,7 +374,7 @@ onMounted(() => {
                     <ul v-else class="divide-y divide-slate-100">
                         <li
                             v-for="inquiry in recentInquiries"
-                            :key="inquiry.id"
+                            :key="inquiry.public_token ?? inquiry.id"
                             class="flex items-start justify-between gap-4 px-5 py-3.5"
                         >
                             <div class="min-w-0">

@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import { BookOpen } from 'lucide-vue-next';
 import StatusBadge from './StatusBadge.vue';
+import { bookDetailRoute } from '../utils/bookRoutes';
 
 const props = defineProps({
     book: {
@@ -20,7 +21,7 @@ const props = defineProps({
 });
 
 const targetRoute = computed(
-    () => props.to || { name: 'books.show', params: { id: props.book.id } },
+    () => props.to || bookDetailRoute(props.book),
 );
 
 const formattedPrice = computed(() => {
@@ -33,8 +34,9 @@ const formattedPrice = computed(() => {
     <article
         class="group flex h-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white transition hover:border-slate-300"
     >
-        <RouterLink
-            :to="targetRoute"
+        <component
+            :is="targetRoute ? RouterLink : 'div'"
+            v-bind="targetRoute ? { to: targetRoute } : {}"
             class="relative block aspect-[3/4] overflow-hidden border-b border-slate-200 bg-[#F8FAFC]"
         >
             <img
@@ -61,7 +63,7 @@ const formattedPrice = computed(() => {
                 <StatusBadge v-if="book.is_featured" status="featured" label="Featured" />
                 <StatusBadge v-if="showStatus && book.status" :status="book.status" />
             </div>
-        </RouterLink>
+        </component>
 
         <div class="flex flex-1 flex-col p-4">
             <div class="flex items-start justify-between gap-3">
@@ -73,13 +75,17 @@ const formattedPrice = computed(() => {
                 </span>
             </div>
 
-            <RouterLink :to="targetRoute" class="mt-1.5 block">
+            <component
+                :is="targetRoute ? RouterLink : 'div'"
+                v-bind="targetRoute ? { to: targetRoute } : {}"
+                class="mt-1.5 block"
+            >
                 <h3
                     class="font-serif text-lg font-medium leading-snug text-[#0F172A] transition group-hover:text-[#3B499B] line-clamp-2"
                 >
                     {{ book.title }}
                 </h3>
-            </RouterLink>
+            </component>
 
             <p v-if="book.description" class="mt-2 text-sm leading-relaxed text-[#475569] line-clamp-2">
                 {{ book.description }}

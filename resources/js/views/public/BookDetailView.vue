@@ -37,13 +37,18 @@ const formattedCreatedAt = computed(() => {
     });
 });
 
-async function loadBook(bookId) {
+async function loadBook(publicToken) {
     notFound.value = false;
     loadError.value = '';
     booksStore.currentBook = null;
 
+    if (!publicToken) {
+        notFound.value = true;
+        return;
+    }
+
     try {
-        const loaded = await booksStore.fetchPublicBook(bookId);
+        const loaded = await booksStore.fetchPublicBook(publicToken);
         if (!loaded) {
             notFound.value = true;
             return;
@@ -59,16 +64,16 @@ async function loadBook(bookId) {
 }
 
 watch(
-    () => route.params.id,
-    (nextId, prevId) => {
-        if (nextId && nextId !== prevId) {
-            loadBook(nextId);
+    () => route.params.publicToken,
+    (nextToken, prevToken) => {
+        if (nextToken && nextToken !== prevToken) {
+            loadBook(nextToken);
         }
     },
 );
 
 onMounted(() => {
-    loadBook(route.params.id);
+    loadBook(route.params.publicToken);
 });
 </script>
 
@@ -137,7 +142,7 @@ onMounted(() => {
                 <button
                     type="button"
                     class="rounded-md bg-[#3B499B] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#2E3A7E]"
-                    @click="loadBook(route.params.id)"
+                    @click="loadBook(route.params.publicToken)"
                 >
                     Try again
                 </button>

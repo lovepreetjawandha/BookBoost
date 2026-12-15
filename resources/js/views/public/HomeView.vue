@@ -18,6 +18,7 @@ import { isValidEmail, useValidation } from '../../composables/useValidation';
 import { useAuthStore } from '../../stores/auth';
 import { useBooksStore } from '../../stores/books';
 import { useToastStore } from '../../stores/toast';
+import { bookDetailRoute } from '../../utils/bookRoutes';
 
 const authStore = useAuthStore();
 const booksStore = useBooksStore();
@@ -243,10 +244,11 @@ onMounted(() => {
 
                             <!-- Live Desk List -->
                             <div v-else-if="deskList.length > 0" class="mt-4 space-y-3">
-                                <RouterLink
+                                <component
+                                    :is="bookDetailRoute(book) ? RouterLink : 'div'"
                                     v-for="book in deskList"
-                                    :key="book.id"
-                                    :to="{ name: 'books.show', params: { id: book.id } }"
+                                    :key="book.public_token ?? book.id"
+                                    v-bind="bookDetailRoute(book) ? { to: bookDetailRoute(book) } : {}"
                                     class="group flex items-center gap-4 rounded-md border border-slate-200 bg-white p-3 transition hover:border-slate-300"
                                 >
                                     <div
@@ -288,7 +290,7 @@ onMounted(() => {
                                             </span>
                                         </div>
                                     </div>
-                                </RouterLink>
+                                </component>
                             </div>
 
                             <!-- Empty Desk Fallback -->
@@ -413,7 +415,7 @@ onMounted(() => {
             >
                 <BookCard
                     v-for="book in featuredShowcase"
-                    :key="book.id"
+                    :key="book.public_token ?? book.id"
                     :book="book"
                 />
             </div>

@@ -7,6 +7,7 @@ import Pagination from '../../components/Pagination.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { usePromotionsStore } from '../../stores/promotions';
+import { bookDetailRoute } from '../../utils/bookRoutes';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const route = useRoute();
@@ -173,7 +174,7 @@ onMounted(() => {
                     <tbody class="divide-y divide-slate-100">
                         <tr
                             v-for="order in promotionsStore.orders"
-                            :key="order.id"
+                            :key="order.public_token ?? order.id"
                             class="transition hover:bg-slate-50/60"
                         >
                             <td class="px-5 py-4">
@@ -187,14 +188,14 @@ onMounted(() => {
                                     </div>
                                     <div class="min-w-0">
                                         <RouterLink
-                                            v-if="order.book?.status === 'published'"
-                                            :to="{ name: 'books.show', params: { id: order.book.id } }"
+                                            v-if="order.book?.status === 'published' && bookDetailRoute(order.book)"
+                                            :to="bookDetailRoute(order.book)"
                                             class="font-serif text-base font-medium text-[#0F172A] transition hover:text-[#3B499B]"
                                         >
                                             {{ order.book.title }}
                                         </RouterLink>
                                         <p v-else class="font-serif text-base font-medium text-[#0F172A]">
-                                            {{ order.book?.title || `Book #${order.book_id}` }}
+                                            {{ order.book?.title || 'Selected book' }}
                                         </p>
                                         <p class="mt-0.5 text-xs text-[#64748B] tabular-nums">
                                             Order #{{ order.id }}
@@ -236,7 +237,7 @@ onMounted(() => {
             <div class="space-y-4 md:hidden">
                 <article
                     v-for="order in promotionsStore.orders"
-                    :key="order.id"
+                    :key="order.public_token ?? order.id"
                     class="rounded-lg border border-slate-200 bg-white p-4"
                 >
                     <div class="flex items-start justify-between gap-3">
@@ -250,7 +251,7 @@ onMounted(() => {
                             </div>
                             <div class="min-w-0">
                                 <p class="truncate font-serif text-base font-medium text-[#0F172A]">
-                                    {{ order.book?.title || `Book #${order.book_id}` }}
+                                    {{ order.book?.title || 'Selected book' }}
                                 </p>
                                 <p class="text-xs text-[#475569]">
                                     {{ order.plan?.name || `Plan #${order.plan_id}` }}

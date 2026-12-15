@@ -33,16 +33,17 @@ const {
     setErrorsFromResponse,
 } = useValidation();
 
-const bookId = computed(() => {
-    const raw = route.params.id;
-    if (!raw) {
+const bookToken = computed(() => {
+    const raw = route.params.publicToken;
+    if (typeof raw !== 'string') {
         return null;
     }
-    const parsed = Number(raw);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : null;
 });
 
-const isEditMode = computed(() => bookId.value !== null);
+const isEditMode = computed(() => bookToken.value !== null);
 
 const loadingBook = ref(false);
 const loadError = ref('');
@@ -193,7 +194,7 @@ async function loadExistingBook() {
     loadError.value = '';
 
     try {
-        const book = await booksStore.fetchAuthorBook(bookId.value);
+        const book = await booksStore.fetchAuthorBook(bookToken.value);
         if (!book) {
             loadError.value = 'Book not found.';
             return;
@@ -242,7 +243,7 @@ async function handleSubmit() {
         }
 
         if (isEditMode.value) {
-            await booksStore.updateAuthorBook(bookId.value, payload);
+            await booksStore.updateAuthorBook(bookToken.value, payload);
             toastStore.success('Book changes saved.', 'Book updated');
         } else {
             await booksStore.createAuthorBook(payload);
@@ -258,7 +259,7 @@ async function handleSubmit() {
 }
 
 watch(
-    () => route.params.id,
+    () => route.params.publicToken,
     () => {
         loadExistingBook();
     },

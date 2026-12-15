@@ -126,7 +126,7 @@ function closeReplyModal() {
 }
 
 async function handleReplySubmit(rawMessage) {
-    if (!activeInquiry.value || adminStore.replyLoading) {
+    if (!activeInquiry.value?.public_token || adminStore.replyLoading) {
         return;
     }
 
@@ -145,7 +145,7 @@ async function handleReplySubmit(rawMessage) {
     replyError.value = '';
 
     try {
-        await adminStore.replyToInquiry(target.id, trimmed);
+        await adminStore.replyToInquiry(target.public_token, trimmed);
         replyModalOpen.value = false;
         activeInquiry.value = null;
         actionAlert.value = null;
@@ -381,7 +381,7 @@ onMounted(() => {
             <div class="space-y-4">
                 <article
                     v-for="inquiry in adminStore.inquiries"
-                    :key="inquiry.id"
+                    :key="inquiry.public_token ?? inquiry.id"
                     class="rounded-lg border border-slate-200 bg-white p-5"
                 >
                     <div class="flex flex-col justify-between gap-4 border-b border-slate-100 pb-4 sm:flex-row sm:items-start">

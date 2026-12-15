@@ -15,7 +15,7 @@ const routes = [
         meta: { title: 'Book Catalog' },
     },
     {
-        path: '/books/:id',
+        path: '/books/:publicToken',
         name: 'books.show',
         component: () => import('../views/public/BookDetailView.vue'),
         meta: { title: 'Book Details' },
@@ -57,7 +57,7 @@ const routes = [
         meta: { requiresAuth: true, role: 'author', title: 'Add Book' },
     },
     {
-        path: '/author/books/:id/edit',
+        path: '/author/books/:publicToken/edit',
         name: 'author.books.edit',
         component: () => import('../views/author/AuthorBookFormView.vue'),
         meta: { requiresAuth: true, role: 'author', title: 'Edit Book' },

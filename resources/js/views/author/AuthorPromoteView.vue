@@ -21,6 +21,7 @@ import api, { extractApiError } from '../../services/api';
 import { useBooksStore } from '../../stores/books';
 import { usePromotionsStore } from '../../stores/promotions';
 import { useToastStore } from '../../stores/toast';
+import { authorBookEditRoute } from '../../utils/bookRoutes';
 import {
     addDaysToDateString,
     formatCurrency,
@@ -49,7 +50,7 @@ const allAuthorBooks = ref([]);
 
 const step = ref(1);
 const selectedPlanId = ref(null);
-const selectedBookId = ref('');
+const selectedBookToken = ref('');
 const todayString = getLocalTodayDateString();
 const promotionDate = ref(todayString);
 const preselectedDraftTitle = ref('');
@@ -62,7 +63,7 @@ const stripeLoadError = ref('');
 const paymentSubmitting = ref(false);
 const paymentError = ref('');
 const confirmError = ref('');
-const paidOrderIdAwaitingConfirm = ref(null);
+const paidOrderTokenAwaitingConfirm = ref(null);
 
 let stripeInstance = null;
 let elementsInstance = null;
@@ -81,7 +82,7 @@ const selectedPlan = computed(
 );
 
 const selectedBook = computed(
-    () => publishedBooks.value.find((book) => book.id === Number(selectedBookId.value)) ?? null,
+    () => publishedBooks.value.find((book) => book.public_token === selectedBookToken.value) ?? null,
 );
 
 const previewEndDate = computed(() => {
@@ -117,7 +118,7 @@ function teardownStripe() {
     stripeLoadError.value = '';
     paymentError.value = '';
     confirmError.value = '';
-    paidOrderIdAwaitingConfirm.value = null;
+    paidOrderTokenAwaitingConfirm.value = null;
 }
 
 async function fetchAllAuthorBooks() {
@@ -141,23 +142,27 @@ function applyInitialSelections() {
         selectedPlanId.value = promotionsStore.plans[0].id;
     }
 
-    const queryBookId = Number(route.query.book_id);
-    if (Number.isInteger(queryBookId) && queryBookId > 0) {
-        const matchingPublished = publishedBooks.value.find((book) => book.id === queryBookId);
+    const rawQueryBook = typeof route.query.book === 'string' ? route.query.book.trim() : '';
+    if (rawQueryBook) {
+        const matchingPublished = publishedBooks.value.find(
+            (book) => book.public_token === rawQueryBook,
+        );
         if (matchingPublished) {
-            selectedBookId.value = String(matchingPublished.id);
+            selectedBookToken.value = matchingPublished.public_token;
             preselectedDraftTitle.value = '';
             return;
         }
 
-        const matchingDraft = draftBooks.value.find((book) => book.id === queryBookId);
+        const matchingDraft = draftBooks.value.find(
+            (book) => book.public_token === rawQueryBook,
+        );
         if (matchingDraft) {
             preselectedDraftTitle.value = matchingDraft.title;
         }
     }
 
-    if (publishedBooks.value.length > 0 && !selectedBookId.value) {
-        selectedBookId.value = String(publishedBooks.value[0].id);
+    if (publishedBooks.value.length > 0 && !selectedBookToken.value) {
+        selectedBookToken.value = publishedBooks.value[0].public_token ?? '';
     }
 }
 
@@ -194,7 +199,7 @@ function validateStepOne() {
     }
 
     if (!selectedBook.value) {
-        setFieldError('book_id', 'Please select a published book to promote.');
+        setFieldError('book_token', 'Please select a published book to promote.');
         valid = false;
     }
 
@@ -285,7 +290,7 @@ async function handleProceedToCheckout() {
 
     try {
         const session = await promotionsStore.createCheckout({
-            book_id: Number(selectedBookId.value),
+            book_token: selectedBookToken.value,
             plan_id: Number(selectedPlanId.value),
             promotion_date: promotionDate.value,
         });
@@ -309,11 +314,11 @@ function goBackToSelection() {
     step.value = 1;
 }
 
-async function confirmOrderWithServer(orderId) {
+async function confirmOrderWithServer(orderToken) {
     confirmError.value = '';
 
     try {
-        await promotionsStore.confirmOrder(orderId);
+        await promotionsStore.confirmOrder(orderToken);
         toastStore.success('Your book promotion has been confirmed.', 'Promotion booked');
         await router.push({ name: 'author.promotions' });
     } catch (error) {
@@ -335,13 +340,13 @@ async function handleConfirmPayment() {
         return;
     }
 
-    const orderId = checkoutSession.value?.order?.id;
-    if (!orderId) {
+    const orderToken = checkoutSession.value?.order?.public_token;
+    if (!orderToken) {
         return;
     }
 
-    if (paidOrderIdAwaitingConfirm.value === orderId) {
-        await confirmOrderWithServer(orderId);
+    if (paidOrderTokenAwaitingConfirm.value === orderToken) {
+        await confirmOrderWithServer(orderToken);
         return;
     }
 
@@ -374,8 +379,8 @@ async function handleConfirmPayment() {
             return;
         }
 
-        paidOrderIdAwaitingConfirm.value = orderId;
-        await confirmOrderWithServer(orderId);
+        paidOrderTokenAwaitingConfirm.value = orderToken;
+        await confirmOrderWithServer(orderToken);
     } catch (error) {
         paymentError.value = extractApiError(
             error,
@@ -596,8 +601,8 @@ onBeforeUnmount(() => {
                                         Manage my books
                                     </RouterLink>
                                     <RouterLink
-                                        v-if="draftBooks.length === 1"
-                                        :to="{ name: 'author.books.edit', params: { id: draftBooks[0].id } }"
+                                        v-if="draftBooks.length === 1 && authorBookEditRoute(draftBooks[0])"
+                                        :to="authorBookEditRoute(draftBooks[0])"
                                         class="inline-flex items-center rounded-md bg-[#3B499B] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#2E3A7E]"
                                     >
                                         Publish "{{ draftBooks[0].title }}"
@@ -612,25 +617,25 @@ onBeforeUnmount(() => {
                         <FormField
                             id="promote-book"
                             label="Published book"
-                            :error="getError('book_id')"
+                            :error="getError('book_token')"
                             required
                         >
                             <template #default="{ fieldId, hasError }">
                                 <select
                                     :id="fieldId"
-                                    v-model="selectedBookId"
+                                    v-model="selectedBookToken"
                                     class="w-full rounded-md border bg-white px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none"
                                     :class="
                                         hasError
                                             ? 'border-rose-400 focus:border-rose-500'
                                             : 'border-slate-200 focus:border-[#3B499B]'
                                     "
-                                    @change="clearError('book_id')"
+                                    @change="clearError('book_token')"
                                 >
                                     <option
                                         v-for="book in publishedBooks"
-                                        :key="book.id"
-                                        :value="String(book.id)"
+                                        :key="book.public_token ?? book.id"
+                                        :value="book.public_token"
                                     >
                                         {{ book.title }} ({{ formatCurrency(book.price) }})
                                     </option>
@@ -823,7 +828,7 @@ onBeforeUnmount(() => {
                     </div>
 
                     <button
-                        v-if="!paidOrderIdAwaitingConfirm"
+                        v-if="!paidOrderTokenAwaitingConfirm"
                         type="button"
                         :disabled="paymentSubmitting || promotionsStore.confirmLoading"
                         class="mt-6 inline-flex items-center gap-1.5 text-xs font-medium text-[#3B499B] transition hover:text-[#2E3A7E] disabled:opacity-50"
@@ -909,7 +914,7 @@ onBeforeUnmount(() => {
 
                         <!-- Stripe PaymentElement Mount Container -->
                         <div
-                            v-show="!paidOrderIdAwaitingConfirm"
+                            v-show="!paidOrderTokenAwaitingConfirm"
                             ref="paymentMountRef"
                             class="min-h-[48px]"
                         />
@@ -917,7 +922,7 @@ onBeforeUnmount(() => {
                         <div class="border-t border-slate-100 pt-4">
                             <button
                                 type="submit"
-                                :disabled="(!stripeReady && !paidOrderIdAwaitingConfirm) || paymentSubmitting || promotionsStore.confirmLoading"
+                                :disabled="(!stripeReady && !paidOrderTokenAwaitingConfirm) || paymentSubmitting || promotionsStore.confirmLoading"
                                 class="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#3B499B] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2E3A7E] disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <Lock class="h-4 w-4" :stroke-width="1.5" />
@@ -928,7 +933,7 @@ onBeforeUnmount(() => {
                                     <template v-else-if="paymentSubmitting">
                                         Processing payment...
                                     </template>
-                                    <template v-else-if="paidOrderIdAwaitingConfirm">
+                                    <template v-else-if="paidOrderTokenAwaitingConfirm">
                                         Retry order confirmation
                                     </template>
                                     <template v-else>

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import api from '../services/api';
+import api from '../services/api.js';
 
 export const useBooksStore = defineStore('books', () => {
     const featuredBooks = ref([]);
@@ -52,11 +52,11 @@ export const useBooksStore = defineStore('books', () => {
         }
     }
 
-    async function fetchPublicBook(id) {
+    async function fetchPublicBook(publicToken) {
         currentBookLoading.value = true;
 
         try {
-            const response = await api.get(`/public/books/${id}`);
+            const response = await api.get(`/public/books/${encodeURIComponent(publicToken)}`);
             currentBook.value = response.data?.data ?? null;
             return currentBook.value;
         } finally {
@@ -79,11 +79,11 @@ export const useBooksStore = defineStore('books', () => {
         }
     }
 
-    async function fetchAuthorBook(id) {
+    async function fetchAuthorBook(publicToken) {
         currentBookLoading.value = true;
 
         try {
-            const response = await api.get(`/author/books/${id}`);
+            const response = await api.get(`/author/books/${encodeURIComponent(publicToken)}`);
             currentBook.value = response.data?.data ?? null;
             return currentBook.value;
         } finally {
@@ -102,26 +102,27 @@ export const useBooksStore = defineStore('books', () => {
         return created;
     }
 
-    async function updateAuthorBook(id, payload) {
+    async function updateAuthorBook(publicToken, payload) {
         let response;
+        const encodedToken = encodeURIComponent(publicToken);
 
         if (payload instanceof FormData) {
             if (!payload.has('_method')) {
                 payload.append('_method', 'PUT');
             }
-            response = await api.post(`/author/books/${id}`, payload);
+            response = await api.post(`/author/books/${encodedToken}`, payload);
         } else {
-            response = await api.put(`/author/books/${id}`, payload);
+            response = await api.put(`/author/books/${encodedToken}`, payload);
         }
 
         const updated = response.data?.data ?? null;
 
         if (updated) {
             authorBooks.value = authorBooks.value.map((book) =>
-                book.id === updated.id ? updated : book,
+                book.public_token === updated.public_token ? updated : book,
             );
 
-            if (currentBook.value?.id === updated.id) {
+            if (currentBook.value?.public_token === updated.public_token) {
                 currentBook.value = updated;
             }
         }
@@ -129,11 +130,13 @@ export const useBooksStore = defineStore('books', () => {
         return updated;
     }
 
-    async function deleteAuthorBook(id) {
-        await api.delete(`/author/books/${id}`);
-        authorBooks.value = authorBooks.value.filter((book) => book.id !== Number(id));
+    async function deleteAuthorBook(publicToken) {
+        await api.delete(`/author/books/${encodeURIComponent(publicToken)}`);
+        authorBooks.value = authorBooks.value.filter(
+            (book) => book.public_token !== publicToken,
+        );
 
-        if (currentBook.value?.id === Number(id)) {
+        if (currentBook.value?.public_token === publicToken) {
             currentBook.value = null;
         }
     }
