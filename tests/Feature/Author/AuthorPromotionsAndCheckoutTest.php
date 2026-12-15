@@ -823,3 +823,41 @@ test('send_promotion_confirmed_email_job_sends_brevo_receipt_and_skips_placehold
     // 4. Upstream Brevo 500 throws BrevoDeliveryException so queue retries
     expect(fn () => $job->handle($mailer))->toThrow(BrevoDeliveryException::class);
 });
+
+test('checkout_rejects_legacy_book_id_only_payload_and_non_token_formats_with_422', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $plans = ensureFourPromotionPlans();
+    $plan = $plans['daily-feature-boost'];
+
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Legacy Payload Author', 'legacy-checkout');
+    $book = createCheckoutTestBook($author, ['status' => Book::STATUS_PUBLISHED]);
+    $token = $author->createToken('test')->plainTextToken;
+    $today = CarbonImmutable::today()->toDateString();
+
+    // Legacy book_id-only payload without book_token must fail validation with 422 on errors.book_token
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today,
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['book_token']])
+        ->assertJson(['success' => false, 'data' => null]);
+
+    // Numeric and malformed book_token formats must fail validation with 422 on errors.book_token
+    foreach ([(string) $book->id, ['bad'], 'not-24-chars'] as $invalidBookToken) {
+        $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $invalidBookToken,
+            'plan_id' => $plan->id,
+            'promotion_date' => $today,
+        ])
+            ->assertStatus(422)
+            ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['book_token']])
+            ->assertJson(['success' => false, 'data' => null]);
+    }
+
+    expect(PromotionOrder::where('book_id', $book->id)->count())->toBe(0)
+        ->and($gateway->getCreatedIntents())->toHaveCount(0);
+});

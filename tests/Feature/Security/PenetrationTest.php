@@ -532,3 +532,220 @@ test('private bucket draft covers are isolated from guests and other authors and
         $this->get("/api/public/covers/{$traversalBook->public_token}")->assertStatus(404);
     }
 });
+
+test('numeric_ids_in_urls_cannot_enumerate_books_covers_orders_or_inquiries', function () {
+    Storage::fake('local');
+
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Enum Author', 'enum-author');
+    $admin = createPentestUser(User::ROLE_ADMIN, 'Enum Admin', 'enum-admin');
+    $plan = createPentestPlan();
+
+    $publishedCover = 'covers/enum-pub-'.uniqid('', true).'.png';
+    $draftCover = 'covers/enum-draft-'.uniqid('', true).'.png';
+    Storage::disk('local')->put($publishedCover, pentestMinimalPngBytes());
+    Storage::disk('local')->put($draftCover, pentestMinimalPngBytes());
+
+    $publishedBook = createPentestBook($author, [
+        'title' => 'Enumeration Guarded Published Book',
+        'cover_image' => $publishedCover,
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+    $draftBook = createPentestBook($author, [
+        'title' => 'Enumeration Guarded Draft Book',
+        'cover_image' => $draftCover,
+        'status' => Book::STATUS_DRAFT,
+    ]);
+
+    $order = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $publishedBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_enum_'.uniqid('', true),
+    ]);
+
+    $inquiry = new ContactInquiry([
+        'name' => 'Enumeration Reader',
+        'email' => 'enum-reader-'.uniqid('', true).'@bookboost.test',
+        'message' => 'Testing that numeric inquiry IDs cannot be enumerated.',
+    ]);
+    $inquiry->status = ContactInquiry::STATUS_PENDING;
+    $inquiry->save();
+
+    $authorToken = $author->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    $assertNotFoundWithoutInternals = function ($response): void {
+        $response->assertStatus(404)
+            ->assertJson([
+                'success' => false,
+                'data' => null,
+                'error' => 'Resource not found.',
+                'meta' => null,
+            ]);
+
+        $body = (string) $response->getContent();
+        expect($body)->not->toContain('App\\Models')
+            ->and($body)->not->toContain('No query results');
+    };
+
+    // Public endpoints reject numeric IDs for both published and draft books
+    $assertNotFoundWithoutInternals($this->getJson("/api/public/books/{$publishedBook->id}"));
+    $assertNotFoundWithoutInternals($this->getJson("/api/public/books/{$draftBook->id}"));
+    $assertNotFoundWithoutInternals($this->getJson("/api/public/covers/{$publishedBook->id}"));
+    $assertNotFoundWithoutInternals($this->getJson("/api/public/covers/{$draftBook->id}"));
+
+    // Author endpoints reject numeric IDs even for the authenticated record owner
+    $this->app['auth']->forgetGuards();
+    $assertNotFoundWithoutInternals($this->withToken($authorToken)->getJson("/api/author/books/{$publishedBook->id}"));
+    $assertNotFoundWithoutInternals($this->withToken($authorToken)->putJson("/api/author/books/{$publishedBook->id}", [
+        'title' => 'Numeric ID Update Attempt',
+        'description' => 'Should never resolve via numeric primary key.',
+        'price' => '19.99',
+    ]));
+    $assertNotFoundWithoutInternals($this->withToken($authorToken)->deleteJson("/api/author/books/{$publishedBook->id}"));
+    $assertNotFoundWithoutInternals($this->withToken($authorToken)->postJson("/api/author/orders/{$order->id}/confirm"));
+
+    // Admin inquiry reply rejects numeric ID even for an authenticated admin
+    $this->app['auth']->forgetGuards();
+    $assertNotFoundWithoutInternals($this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+        'reply_message' => 'Should never resolve inquiry via numeric ID.',
+    ]));
+
+    expect($publishedBook->fresh()->title)->toBe('Enumeration Guarded Published Book')
+        ->and($order->fresh()->status)->toBe(PromotionOrder::STATUS_PENDING)
+        ->and($inquiry->fresh()->status)->toBe(ContactInquiry::STATUS_PENDING);
+});
+
+test('client_cannot_forge_or_overwrite_public_token_via_mass_assignment', function () {
+    $forgedToken = 'customForgedToken1234567';
+
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Token Forge Author', 'token-forge');
+    $authorToken = $author->createToken('test')->plainTextToken;
+
+    // 1. Create book with forged public_token -> server generates opaque 24-char token
+    $createRes = $this->withToken($authorToken)->postJson('/api/author/books', [
+        'public_token' => $forgedToken,
+        'title' => 'Mass Assignment Token Guard Book',
+        'description' => 'Ensuring public_token cannot be supplied by the client on creation.',
+        'price' => '16.50',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $createRes->assertCreated();
+    $bookId = $createRes->json('data.id');
+    $book = Book::findOrFail($bookId);
+    $originalToken = $book->public_token;
+
+    expect($originalToken)->not->toBe($forgedToken)
+        ->and($originalToken)->toMatch('/^[A-Za-z0-9]{24}$/')
+        ->and($createRes->json('data.public_token'))->toBe($originalToken);
+
+    // 2. Update book with forged public_token -> existing token stays immutable
+    $updateRes = $this->withToken($authorToken)->putJson("/api/author/books/{$originalToken}", [
+        'public_token' => $forgedToken,
+        'title' => 'Updated Token Guard Book',
+        'description' => 'Ensuring public_token remains immutable during book updates.',
+        'price' => '18.50',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $updateRes->assertOk()
+        ->assertJsonPath('data.public_token', $originalToken);
+
+    expect($book->fresh()->public_token)->toBe($originalToken)
+        ->and($book->fresh()->public_token)->not->toBe($forgedToken);
+
+    // 3. Public contact inquiry with forged public_token -> server generates token
+    $contactRes = $this->postJson('/api/public/contact', [
+        'public_token' => $forgedToken,
+        'name' => 'Token Guard Reader',
+        'email' => 'token-guard-'.uniqid('', true).'@bookboost.test',
+        'message' => 'Checking that contact inquiry public_token cannot be mass-assigned.',
+    ]);
+
+    $contactRes->assertCreated();
+    $inquiry = ContactInquiry::findOrFail($contactRes->json('data.inquiry.id'));
+
+    expect($inquiry->public_token)->not->toBe($forgedToken)
+        ->and($inquiry->public_token)->toMatch('/^[A-Za-z0-9]{24}$/');
+});
+
+test('malformed_sqli_xss_null_byte_and_oversized_tokens_return_404_or_422_without_500', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Fuzz Author', 'fuzz-author');
+    $checkoutAuthor = createPentestUser(User::ROLE_AUTHOR, 'Fuzz Checkout Author', 'fuzz-checkout');
+    $admin = createPentestUser(User::ROLE_ADMIN, 'Fuzz Admin', 'fuzz-admin');
+    $plan = createPentestPlan();
+
+    $authorToken = $author->createToken('test')->plainTextToken;
+    $checkoutToken = $checkoutAuthor->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+    $today = CarbonImmutable::today()->toDateString();
+
+    $stringPayloads = [
+        "' OR '1'='1",
+        '<script>alert(1)</script>',
+        str_repeat('a', 500),
+        "abc\0def",
+    ];
+
+    $assertSafeRejection = function ($response): void {
+        expect($response->status())->toBeIn([404, 422]);
+
+        $body = (string) $response->getContent();
+        $forbiddenFragments = [
+            'SQLSTATE',
+            'PDOException',
+            'QueryException',
+            'App\\Models',
+            'Stack trace',
+            'Data too long',
+            'Illegal mix of collations',
+            'No query results',
+        ];
+
+        foreach ($forbiddenFragments as $fragment) {
+            expect($body)->not->toContain($fragment);
+        }
+    };
+
+    // Fuzz URL route parameters on public, author, and admin endpoints
+    foreach ($stringPayloads as $rawPayload) {
+        $encoded = rawurlencode($rawPayload);
+
+        $assertSafeRejection($this->getJson("/api/public/books/{$encoded}"));
+        $assertSafeRejection($this->getJson("/api/public/covers/{$encoded}"));
+
+        $this->app['auth']->forgetGuards();
+        $assertSafeRejection($this->withToken($authorToken)->getJson("/api/author/books/{$encoded}"));
+        $assertSafeRejection($this->withToken($authorToken)->postJson("/api/author/orders/{$encoded}/confirm"));
+
+        $this->app['auth']->forgetGuards();
+        $assertSafeRejection($this->withToken($adminToken)->postJson("/api/admin/inquiries/{$encoded}/reply", [
+            'reply_message' => 'Fuzz test reply payload.',
+        ]));
+    }
+
+    // Fuzz checkout book_token with strings, null byte, oversized string, and array payload
+    $checkoutPayloads = array_merge($stringPayloads, [['array']]);
+    $this->app['auth']->forgetGuards();
+
+    foreach ($checkoutPayloads as $bookTokenPayload) {
+        $res = $this->withToken($checkoutToken)->postJson('/api/author/checkout', [
+            'book_token' => $bookTokenPayload,
+            'plan_id' => $plan->id,
+            'promotion_date' => $today,
+        ]);
+
+        $assertSafeRejection($res);
+        expect($res->status())->toBe(422);
+    }
+
+    expect($gateway->getCreatedIntents())->toHaveCount(0);
+});

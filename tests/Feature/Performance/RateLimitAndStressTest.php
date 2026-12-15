@@ -11,6 +11,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\Fakes\FakePaymentGateway;
 
@@ -538,4 +539,99 @@ test('nat_safe_rate_limiters_isolate_distinct_emails_per_email_ip_bucket_while_e
             'email' => 'nat-reader-overflow@bookboost.test',
         ])
         ->assertStatus(429);
+});
+
+test('public_token_single_record_lookups_and_burst_reads_stay_constant_query_and_within_latency_budget', function () {
+    Storage::fake('local');
+
+    $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    $plan = createStressPlan('bench-plan');
+    $today = CarbonImmutable::today();
+    $targetBook = null;
+
+    for ($i = 1; $i <= 15; $i++) {
+        $author = createStressUser(User::ROLE_AUTHOR, "Bench Author {$i}", "bench-author-{$i}");
+        $coverPath = "covers/bench-cover-{$i}-".uniqid('', true).'.png';
+        Storage::disk('local')->put($coverPath, $pngBytes);
+
+        $book = createStressBook($author, [
+            'title' => "Benchmark Book {$i}",
+            'cover_image' => $coverPath,
+            'status' => Book::STATUS_PUBLISHED,
+        ]);
+
+        PromotionOrder::create([
+            'user_id' => $author->id,
+            'book_id' => $book->id,
+            'plan_id' => $plan->id,
+            'promotion_date' => $today,
+            'promotion_ends_at' => $today->addDays(3),
+            'amount' => $plan->price,
+            'status' => PromotionOrder::STATUS_PAID,
+            'stripe_payment_intent_id' => "pi_bench_{$i}_".uniqid('', true),
+            'paid_at' => now(),
+        ]);
+
+        if ($i === 1) {
+            $targetBook = $book;
+        }
+    }
+
+    expect($targetBook)->not->toBeNull();
+
+    // 1. Single public book lookup via public_token <= 5 DB queries
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $bookRes = $this->getJson("/api/public/books/{$targetBook->public_token}");
+    $bookQueries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $bookRes->assertOk()
+        ->assertJsonPath('data.public_token', $targetBook->public_token);
+    expect(count($bookQueries))->toBeLessThanOrEqual(5);
+
+    // 2. Public cover lookup via public_token <= 2 DB queries, returns ETag, and 304 on If-None-Match <= 2 DB queries
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $coverRes = $this->get("/api/public/covers/{$targetBook->public_token}");
+    $coverQueries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $coverRes->assertOk()
+        ->assertHeader('ETag');
+    $etag = $coverRes->headers->get('ETag');
+    expect($etag)->not->toBeNull()
+        ->and(count($coverQueries))->toBeLessThanOrEqual(2);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $notModifiedRes = $this->withHeaders(['If-None-Match' => (string) $etag])
+        ->get("/api/public/covers/{$targetBook->public_token}");
+    $notModifiedQueries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $notModifiedRes->assertStatus(304);
+    expect(count($notModifiedQueries))->toBeLessThanOrEqual(2);
+
+    // 3. Warm featured catalog cache and run 50 consecutive burst reads within 3000ms budget
+    PublicCatalogCache::forgetCatalog();
+    $this->getJson('/api/public/books?featured=1')->assertOk();
+
+    $featuredHitQueriesCount = 0;
+    $startNs = hrtime(true);
+
+    for ($i = 0; $i < 50; $i++) {
+        $this->getJson("/api/public/books/{$targetBook->public_token}")->assertOk();
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->getJson('/api/public/books?featured=1')->assertOk();
+        $featuredHitQueriesCount += count(DB::getQueryLog());
+        DB::disableQueryLog();
+    }
+
+    $elapsedMs = (hrtime(true) - $startNs) / 1_000_000;
+
+    expect($featuredHitQueriesCount)->toBe(0)
+        ->and($elapsedMs)->toBeLessThan(3000.0);
 });
