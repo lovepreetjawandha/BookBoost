@@ -32,11 +32,12 @@ class BookResource extends JsonResource
 
         return [
             'id' => $this->id,
+            'public_token' => $this->public_token,
             'title' => $this->title,
             'description' => $this->description,
             'price' => number_format((float) $this->price, 2, '.', ''),
             'status' => $this->status,
-            'cover_url' => $this->cover_image ? '/api/public/covers/'.$this->id : null,
+            'cover_url' => $this->cover_image ? '/api/public/covers/'.$this->public_token : null,
             'is_featured' => $activePromotion !== null,
             'active_promotion_plan' => $activePromotion && $activePlan ? [
                 'id' => $activePlan->id,

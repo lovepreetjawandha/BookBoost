@@ -22,6 +22,7 @@ class PromotionOrderResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'public_token' => $this->public_token,
             'book_id' => $this->book_id,
             'plan_id' => $this->plan_id,
             'promotion_date' => $this->promotion_date?->toDateString(),
@@ -33,9 +34,10 @@ class PromotionOrderResource extends JsonResource
             'created_at' => $this->created_at?->toISOString(),
             'book' => $this->whenLoaded('book', fn (): ?array => $this->book ? [
                 'id' => $this->book->id,
+                'public_token' => $this->book->public_token,
                 'title' => $this->book->title,
                 'status' => $this->book->status ?? null,
-                'cover_url' => $this->book->cover_image ? '/api/public/covers/'.$this->book->id : null,
+                'cover_url' => $this->book->cover_image ? '/api/public/covers/'.$this->book->public_token : null,
             ] : null),
             'plan' => $this->whenLoaded('plan', fn (): ?array => $this->plan ? [
                 'id' => $this->plan->id,

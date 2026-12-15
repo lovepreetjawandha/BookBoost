@@ -43,7 +43,7 @@ class AuthorPromotionController extends Controller
      */
     public function checkout(CreateCheckoutRequest $request, CreatePromotionOrderAction $createOrder): JsonResponse
     {
-        $book = Book::findOrFail($request->integer('book_id'));
+        $book = Book::where('public_token', (string) $request->validated('book_token'))->firstOrFail();
         $this->authorize('update', $book);
 
         $plan = PromotionPlan::findOrFail($request->integer('plan_id'));
@@ -56,7 +56,7 @@ class AuthorPromotionController extends Controller
         );
 
         $result['order']->load([
-            'book:id,title,cover_image,status',
+            'book:id,public_token,title,cover_image,status',
             'plan:id,name,slug,price,duration_days',
         ]);
 
@@ -76,7 +76,7 @@ class AuthorPromotionController extends Controller
 
         $confirmedOrder = $confirmOrder->execute($order);
         $confirmedOrder->load([
-            'book:id,title,cover_image,status',
+            'book:id,public_token,title,cover_image,status',
             'plan:id,name,slug,price,duration_days',
         ]);
 
@@ -97,7 +97,7 @@ class AuthorPromotionController extends Controller
         $paginator = PromotionOrder::query()
             ->where('user_id', $request->user()->id)
             ->with([
-                'book:id,title,cover_image,status',
+                'book:id,public_token,title,cover_image,status',
                 'plan:id,name,slug,price,duration_days',
             ])
             ->latest('created_at')

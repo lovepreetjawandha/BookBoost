@@ -31,7 +31,7 @@ class CreatePromotionOrderAction
 
         if ($book->status !== Book::STATUS_PUBLISHED) {
             throw ValidationException::withMessages([
-                'book_id' => ['Only published books can be promoted.'],
+                'book_token' => ['Only published books can be promoted.'],
             ]);
         }
 

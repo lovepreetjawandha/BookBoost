@@ -18,6 +18,20 @@ class CreateCheckoutRequest extends FormRequest
     }
 
     /**
+     * Normalize string book_token inputs without mutating non-string payloads.
+     */
+    protected function prepareForValidation(): void
+    {
+        $bookToken = $this->input('book_token');
+
+        if (is_string($bookToken)) {
+            $this->merge([
+                'book_token' => trim($bookToken, " \t\n\r"),
+            ]);
+        }
+    }
+
+    /**
      * Get the validation rules that apply to the request.
      *
      * @return array<string, array<int, mixed>>
@@ -25,7 +39,7 @@ class CreateCheckoutRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'book_id' => ['required', 'integer', 'exists:books,id'],
+            'book_token' => ['bail', 'required', 'string', 'regex:/^[A-Za-z0-9]{24}$/', 'exists:books,public_token'],
             'plan_id' => ['required', 'integer', 'exists:promotion_plans,id'],
             'promotion_date' => ['required', 'date', 'after_or_equal:today'],
         ];

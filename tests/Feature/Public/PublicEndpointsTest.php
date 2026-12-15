@@ -191,6 +191,7 @@ test('public_books_ranks_active_paid_promotions_first_and_excludes_future_or_exp
     $futureItem = $items->firstWhere('id', $futurePromoBook->id);
 
     expect($firstItem['is_featured'])->toBeTrue()
+        ->and($firstItem['public_token'])->toBe($activeLatestBook->public_token)
         ->and($firstItem['active_promotion_plan']['name'])->toBe('Launch Stack')
         ->and($firstItem['active_promotion_plan']['duration_days'])->toBe(7)
         ->and($expiredItem['is_featured'])->toBeFalse()
@@ -265,7 +266,7 @@ test('draft_book_detail_and_cover_return_404_to_public', function () {
         'status' => Book::STATUS_DRAFT,
     ]);
 
-    $this->getJson("/api/public/books/{$draftBook->id}")
+    $this->getJson("/api/public/books/{$draftBook->public_token}")
         ->assertStatus(404)
         ->assertJson([
             'success' => false,
@@ -274,7 +275,7 @@ test('draft_book_detail_and_cover_return_404_to_public', function () {
             'meta' => null,
         ]);
 
-    $this->get("/api/public/covers/{$draftBook->id}")
+    $this->get("/api/public/covers/{$draftBook->public_token}")
         ->assertStatus(404);
 });
 
@@ -461,25 +462,25 @@ test('published_and_draft_cover_streaming_enforces_auth_headers_and_traversal_gu
     ]);
 
     // Published cover is accessible publicly with MIME and nosniff headers
-    $pubRes = $this->get("/api/public/covers/{$publishedBook->id}");
+    $pubRes = $this->get("/api/public/covers/{$publishedBook->public_token}");
     $pubRes->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
 
     // Path traversal is blocked
-    $this->get("/api/public/covers/{$traversalBook->id}")
+    $this->get("/api/public/covers/{$traversalBook->public_token}")
         ->assertStatus(404);
 
     // Another author cannot view draft cover
     $otherToken = $otherAuthor->createToken('test')->plainTextToken;
     app('auth')->forgetGuards();
-    $this->withToken($otherToken)->get("/api/public/covers/{$draftBook->id}")
+    $this->withToken($otherToken)->get("/api/public/covers/{$draftBook->public_token}")
         ->assertStatus(404);
 
     // Owner can view draft cover
     $ownerToken = $owner->createToken('test')->plainTextToken;
     app('auth')->forgetGuards();
-    $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}")
+    $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->public_token}")
         ->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -487,23 +488,24 @@ test('published_and_draft_cover_streaming_enforces_auth_headers_and_traversal_gu
     // Admin can view draft cover
     $adminToken = $admin->createToken('test')->plainTextToken;
     app('auth')->forgetGuards();
-    $this->withToken($adminToken)->get("/api/public/covers/{$draftBook->id}")
+    $this->withToken($adminToken)->get("/api/public/covers/{$draftBook->public_token}")
         ->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
 
     // Published book detail returns clean BookResource shape
-    $detailRes = $this->getJson("/api/public/books/{$publishedBook->id}");
+    $detailRes = $this->getJson("/api/public/books/{$publishedBook->public_token}");
     $detailRes->assertOk()
         ->assertJson([
             'success' => true,
             'data' => [
                 'id' => $publishedBook->id,
+                'public_token' => $publishedBook->public_token,
                 'title' => $publishedBook->title,
                 'description' => $publishedBook->description,
                 'price' => '14.99',
                 'status' => Book::STATUS_PUBLISHED,
-                'cover_url' => "/api/public/covers/{$publishedBook->id}",
+                'cover_url' => "/api/public/covers/{$publishedBook->public_token}",
                 'is_featured' => false,
                 'active_promotion_plan' => null,
                 'author' => [
@@ -528,7 +530,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
         'status' => Book::STATUS_PUBLISHED,
     ]);
 
-    $first = $this->get("/api/public/covers/{$book->id}");
+    $first = $this->get("/api/public/covers/{$book->public_token}");
     $first->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -547,7 +549,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
     // Exact ETag match returns 304 with empty body and preserved caching headers
     $exactMatch = $this->withHeaders([
         'If-None-Match' => $etag,
-    ])->get("/api/public/covers/{$book->id}");
+    ])->get("/api/public/covers/{$book->public_token}");
 
     $exactMatch->assertStatus(304)
         ->assertHeader('ETag', $etag)
@@ -559,7 +561,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
     // Comma-separated ETag list with weak W/ prefix returns 304
     $listMatch = $this->withHeaders([
         'If-None-Match' => '"stale-tag", W/'.$etag.', "another-tag"',
-    ])->get("/api/public/covers/{$book->id}");
+    ])->get("/api/public/covers/{$book->public_token}");
 
     $listMatch->assertStatus(304)
         ->assertHeader('ETag', $etag)
@@ -571,7 +573,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
     // Wildcard If-None-Match returns 304
     $wildcardMatch = $this->withHeaders([
         'If-None-Match' => '*',
-    ])->get("/api/public/covers/{$book->id}");
+    ])->get("/api/public/covers/{$book->public_token}");
 
     $wildcardMatch->assertStatus(304)
         ->assertHeader('ETag', $etag)
@@ -582,7 +584,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
     $mismatch = $this->withHeaders([
         'If-None-Match' => '"different-etag"',
         'If-Modified-Since' => $lastModified,
-    ])->get("/api/public/covers/{$book->id}");
+    ])->get("/api/public/covers/{$book->public_token}");
 
     $mismatch->assertOk();
     expect($mismatch->streamedContent())->toBe(createMinimalPngBytes());
@@ -591,7 +593,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
     $this->flushHeaders();
     $modifiedMatch = $this->withHeaders([
         'If-Modified-Since' => $lastModified,
-    ])->get("/api/public/covers/{$book->id}");
+    ])->get("/api/public/covers/{$book->public_token}");
 
     $modifiedMatch->assertStatus(304)
         ->assertHeader('ETag', $etag)
@@ -604,7 +606,7 @@ test('published_cover_returns_etag_and_cache_control_and_304_on_if_none_match', 
     $this->flushHeaders();
     $olderDate = $this->withHeaders([
         'If-Modified-Since' => 'Wed, 01 Jan 2020 00:00:00 GMT',
-    ])->get("/api/public/covers/{$book->id}");
+    ])->get("/api/public/covers/{$book->public_token}");
 
     $olderDate->assertOk();
     expect($olderDate->streamedContent())->toBe(createMinimalPngBytes());
@@ -637,7 +639,7 @@ test('cover_controller_supports_x_accel_redirect_and_x_sendfile_drivers_while_en
     config()->set('bookboost.covers.driver', 'x-accel');
     config()->set('bookboost.covers.x_accel_prefix', '/_internal_covers');
 
-    $accelPub = $this->get("/api/public/covers/{$publishedBook->id}");
+    $accelPub = $this->get("/api/public/covers/{$publishedBook->public_token}");
     $accelPub->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff')
@@ -649,13 +651,13 @@ test('cover_controller_supports_x_accel_redirect_and_x_sendfile_drivers_while_en
         ->and($accelPub->getContent())->toBe('');
 
     app('auth')->forgetGuards();
-    $accelUnauthDraft = $this->get("/api/public/covers/{$draftBook->id}");
+    $accelUnauthDraft = $this->get("/api/public/covers/{$draftBook->public_token}");
     $accelUnauthDraft->assertStatus(404)
         ->assertHeaderMissing('X-Accel-Redirect')
         ->assertHeaderMissing('X-Sendfile');
 
     app('auth')->forgetGuards();
-    $accelOwnerDraft = $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}");
+    $accelOwnerDraft = $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->public_token}");
     $accelOwnerDraft->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff')
@@ -674,7 +676,7 @@ test('cover_controller_supports_x_accel_redirect_and_x_sendfile_drivers_while_en
 
     $this->flushHeaders();
     app('auth')->forgetGuards();
-    $sendfilePub = $this->get("/api/public/covers/{$publishedBook->id}");
+    $sendfilePub = $this->get("/api/public/covers/{$publishedBook->public_token}");
     $sendfilePub->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff')
@@ -686,13 +688,13 @@ test('cover_controller_supports_x_accel_redirect_and_x_sendfile_drivers_while_en
         ->and($sendfilePub->getContent())->toBe('');
 
     app('auth')->forgetGuards();
-    $sendfileUnauthDraft = $this->get("/api/public/covers/{$draftBook->id}");
+    $sendfileUnauthDraft = $this->get("/api/public/covers/{$draftBook->public_token}");
     $sendfileUnauthDraft->assertStatus(404)
         ->assertHeaderMissing('X-Accel-Redirect')
         ->assertHeaderMissing('X-Sendfile');
 
     app('auth')->forgetGuards();
-    $sendfileOwnerDraft = $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}");
+    $sendfileOwnerDraft = $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->public_token}");
     $sendfileOwnerDraft->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff')

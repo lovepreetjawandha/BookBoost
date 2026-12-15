@@ -50,7 +50,7 @@ test('non_admin_users_receive_403_across_all_admin_endpoints', function () {
     $this->getJson('/api/admin/authors')->assertStatus(401);
     $this->getJson('/api/admin/orders')->assertStatus(401);
     $this->getJson('/api/admin/inquiries')->assertStatus(401);
-    $this->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Thank you for contacting us.',
     ])->assertStatus(401);
     $this->getJson('/api/admin/subscribers')->assertStatus(401);
@@ -72,7 +72,7 @@ test('non_admin_users_receive_403_across_all_admin_endpoints', function () {
     $this->withToken($authorToken)->getJson('/api/admin/inquiries')
         ->assertStatus(403);
 
-    $this->withToken($authorToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->withToken($authorToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Thank you for contacting us.',
     ])->assertStatus(403);
 
@@ -154,7 +154,7 @@ test('admin_reply_sends_brevo_email_marks_replied_and_writes_admin_action_log', 
     $adminToken = $admin->createToken('test')->plainTextToken;
     $replyBody = 'Yes, Elena! Choose the Newsletter Takeover plan from your Author Dashboard & select next Friday.';
 
-    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => $replyBody,
     ]);
 
@@ -164,6 +164,7 @@ test('admin_reply_sends_brevo_email_marks_replied_and_writes_admin_action_log', 
             'error' => null,
             'data' => [
                 'id' => $inquiry->id,
+                'public_token' => $inquiry->public_token,
                 'status' => ContactInquiry::STATUS_REPLIED,
                 'reply_message' => $replyBody,
                 'replied_by' => $admin->id,
@@ -230,7 +231,7 @@ test('brevo_api_failure_returns_502_and_leaves_inquiry_pending', function () {
     $inquiry = createAdminTestInquiry();
     $adminToken = $admin->createToken('test')->plainTextToken;
 
-    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'We received your message and are looking into it.',
     ]);
 
@@ -268,7 +269,7 @@ test('missing_brevo_api_key_returns_502_without_calling_brevo_or_updating_inquir
     $inquiry = createAdminTestInquiry();
     $adminToken = $admin->createToken('test')->plainTextToken;
 
-    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Trying to reply without API key configured.',
     ]);
 
@@ -298,7 +299,7 @@ test('brevo_connection_exception_returns_502_and_leaves_inquiry_pending', functi
     $inquiry = createAdminTestInquiry();
     $adminToken = $admin->createToken('test')->plainTextToken;
 
-    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Checking connection error handling cleanly.',
     ]);
 
@@ -327,7 +328,7 @@ test('replying_to_already_replied_inquiry_returns_409', function () {
 
     $adminToken = $admin->createToken('test')->plainTextToken;
 
-    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $response = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Attempting a duplicate reply.',
     ]);
 
@@ -355,6 +356,7 @@ test('admin_orders_returns_paginated_orders_with_user_book_and_plan_relations', 
         'user_id' => $author->id,
         'title' => 'Promoted Novel',
         'description' => 'Book for admin orders endpoint test.',
+        'cover_image' => 'covers/admin-order-cover.png',
         'price' => '15.00',
         'status' => Book::STATUS_PUBLISHED,
     ]);
@@ -398,12 +400,15 @@ test('admin_orders_returns_paginated_orders_with_user_book_and_plan_relations', 
     $found = collect($response->json('data'))->firstWhere('id', $order->id);
 
     expect($found)->not->toBeNull()
+        ->and($found['public_token'])->toBe($order->public_token)
         ->and($found['amount'])->toBe('49.00')
         ->and($found['status'])->toBe(PromotionOrder::STATUS_PAID)
         ->and($found['user']['id'])->toBe($author->id)
         ->and($found['user']['email'])->toBe($author->email)
         ->and($found['book']['id'])->toBe($book->id)
+        ->and($found['book']['public_token'])->toBe($book->public_token)
         ->and($found['book']['title'])->toBe('Promoted Novel')
+        ->and($found['book']['cover_url'])->toBe("/api/public/covers/{$book->public_token}")
         ->and($found['plan']['id'])->toBe($plan->id)
         ->and($found['plan']['duration_days'])->toBe(3);
 });
@@ -434,6 +439,7 @@ test('admin_inquiries_supports_optional_status_filtering_and_replied_by_relation
     $foundReplied = $repliedItems->firstWhere('id', $repliedInquiry->id);
 
     expect($foundReplied)->not->toBeNull()
+        ->and($foundReplied['public_token'])->toBe($repliedInquiry->public_token)
         ->and($repliedItems->firstWhere('id', $pendingInquiry->id))->toBeNull()
         ->and($foundReplied['replied_by_admin']['id'])->toBe($admin->id)
         ->and($foundReplied['replied_by_admin']['name'])->toBe($admin->name);
@@ -490,19 +496,19 @@ test('admin_reply_validates_and_sanitizes_reply_message', function () {
     $inquiry = createAdminTestInquiry();
     $adminToken = $admin->createToken('test')->plainTextToken;
 
-    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => '<b>   </b>   ',
     ])->assertStatus(422)
         ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['reply_message']]);
 
-    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => '<b>Hi</b>',
     ])->assertStatus(422)
         ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['reply_message']]);
 
     Http::assertNothingSent();
 
-    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => '<p>Hello reader, thanks for reaching out.</p>',
     ])->assertOk()
         ->assertJson([

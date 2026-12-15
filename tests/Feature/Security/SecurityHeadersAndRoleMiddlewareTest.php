@@ -345,7 +345,7 @@ test('api exception responses never expose framework, model, or route internals'
         ]);
 
     // 3. Method not allowed (405) must not expose route path or Supported methods
-    $wrongMethod = $this->postJson("/api/public/books/{$book->id}");
+    $wrongMethod = $this->postJson("/api/public/books/{$book->public_token}");
     $wrongMethod->assertStatus(405)
         ->assertExactJson([
             'success' => false,
@@ -356,7 +356,7 @@ test('api exception responses never expose framework, model, or route internals'
 
     // 4. Cross-author policy denial (403) returns friendly permission message
     Sanctum::actingAs($otherAuthor);
-    $forbidden = $this->getJson("/api/author/books/{$book->id}");
+    $forbidden = $this->getJson("/api/author/books/{$book->public_token}");
     $forbidden->assertStatus(403)
         ->assertExactJson([
             'success' => false,

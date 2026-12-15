@@ -53,7 +53,7 @@ class AdminController extends Controller
         $paginator = PromotionOrder::query()
             ->with([
                 'user:id,name,email',
-                'book:id,title,cover_image,status',
+                'book:id,public_token,title,cover_image,status',
                 'plan:id,name,slug,price,duration_days',
             ])
             ->latest('created_at')

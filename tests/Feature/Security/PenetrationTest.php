@@ -99,16 +99,16 @@ test('idor matrix blocks guest, admin, and cross-author access across author and
     // 1. Unauthenticated guest -> 401 across all protected author and admin routes
     $this->getJson('/api/author/books')->assertStatus(401);
     $this->postJson('/api/author/books', [])->assertStatus(401);
-    $this->getJson("/api/author/books/{$ownerBook->id}")->assertStatus(401);
-    $this->putJson("/api/author/books/{$ownerBook->id}", [])->assertStatus(401);
-    $this->deleteJson("/api/author/books/{$ownerBook->id}")->assertStatus(401);
+    $this->getJson("/api/author/books/{$ownerBook->public_token}")->assertStatus(401);
+    $this->putJson("/api/author/books/{$ownerBook->public_token}", [])->assertStatus(401);
+    $this->deleteJson("/api/author/books/{$ownerBook->public_token}")->assertStatus(401);
     $this->postJson('/api/author/checkout', [])->assertStatus(401);
-    $this->postJson("/api/author/orders/{$ownerOrder->id}/confirm")->assertStatus(401);
+    $this->postJson("/api/author/orders/{$ownerOrder->public_token}/confirm")->assertStatus(401);
 
     $this->getJson('/api/admin/authors')->assertStatus(401);
     $this->getJson('/api/admin/orders')->assertStatus(401);
     $this->getJson('/api/admin/inquiries')->assertStatus(401);
-    $this->postJson("/api/admin/inquiries/{$inquiry->id}/reply", ['reply_message' => 'Unauthorized reply attempt.'])->assertStatus(401);
+    $this->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", ['reply_message' => 'Unauthorized reply attempt.'])->assertStatus(401);
     $this->getJson('/api/admin/subscribers')->assertStatus(401);
 
     // 2. Cross-author IDOR -> 403 and no state mutation
@@ -116,27 +116,27 @@ test('idor matrix blocks guest, admin, and cross-author access across author and
     $intruderBooks = $this->withToken($intruderToken)->getJson('/api/author/books')->assertOk();
     expect(collect($intruderBooks->json('data'))->pluck('id')->all())->not->toContain($ownerBook->id);
 
-    $this->withToken($intruderToken)->getJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
-    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownerBook->id}", [
+    $this->withToken($intruderToken)->getJson("/api/author/books/{$ownerBook->public_token}")->assertStatus(403);
+    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownerBook->public_token}", [
         'title' => 'Tampered Title',
         'description' => 'Tampered book description from another author.',
         'price' => '1.00',
     ])->assertStatus(403);
-    $this->withToken($intruderToken)->deleteJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
+    $this->withToken($intruderToken)->deleteJson("/api/author/books/{$ownerBook->public_token}")->assertStatus(403);
 
     $this->withToken($intruderToken)->postJson('/api/author/checkout', [
-        'book_id' => $ownerBook->id,
+        'book_token' => $ownerBook->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])->assertStatus(403);
 
-    $this->withToken($intruderToken)->postJson("/api/author/orders/{$ownerOrder->id}/confirm")->assertStatus(403);
+    $this->withToken($intruderToken)->postJson("/api/author/orders/{$ownerOrder->public_token}/confirm")->assertStatus(403);
 
     // Intruder blocked from all 5 admin endpoints -> 403
     $this->withToken($intruderToken)->getJson('/api/admin/authors')->assertStatus(403);
     $this->withToken($intruderToken)->getJson('/api/admin/orders')->assertStatus(403);
     $this->withToken($intruderToken)->getJson('/api/admin/inquiries')->assertStatus(403);
-    $this->withToken($intruderToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->withToken($intruderToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Author attempting admin reply.',
     ])->assertStatus(403);
     $this->withToken($intruderToken)->getJson('/api/admin/subscribers')->assertStatus(403);
@@ -153,24 +153,24 @@ test('idor matrix blocks guest, admin, and cross-author access across author and
         'description' => 'Admin should not create author books.',
         'price' => '10.00',
     ])->assertStatus(403);
-    $this->withToken($adminToken)->getJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
-    $this->withToken($adminToken)->putJson("/api/author/books/{$ownerBook->id}", [
+    $this->withToken($adminToken)->getJson("/api/author/books/{$ownerBook->public_token}")->assertStatus(403);
+    $this->withToken($adminToken)->putJson("/api/author/books/{$ownerBook->public_token}", [
         'title' => 'Admin Edit Attempt',
         'description' => 'Admin should not edit author books.',
         'price' => '10.00',
     ])->assertStatus(403);
-    $this->withToken($adminToken)->deleteJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
+    $this->withToken($adminToken)->deleteJson("/api/author/books/{$ownerBook->public_token}")->assertStatus(403);
     $this->withToken($adminToken)->postJson('/api/author/checkout', [
-        'book_id' => $ownerBook->id,
+        'book_token' => $ownerBook->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])->assertStatus(403);
-    $this->withToken($adminToken)->postJson("/api/author/orders/{$ownerOrder->id}/confirm")->assertStatus(403);
+    $this->withToken($adminToken)->postJson("/api/author/orders/{$ownerOrder->public_token}/confirm")->assertStatus(403);
 
     $this->withToken($adminToken)->getJson('/api/admin/authors')->assertOk();
     $this->withToken($adminToken)->getJson('/api/admin/orders')->assertOk();
     $this->withToken($adminToken)->getJson('/api/admin/inquiries')->assertOk();
-    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => 'Thank you for reaching out to BookBoost support.',
     ])->assertOk();
     $this->withToken($adminToken)->getJson('/api/admin/subscribers')->assertOk();
@@ -213,13 +213,15 @@ test('mass assignment cannot escalate role during registration or reassign book 
 
     $createRes->assertCreated();
     $createdBookId = $createRes->json('data.id');
+    $createdBookToken = $createRes->json('data.public_token');
     $createdBook = Book::findOrFail($createdBookId);
 
     expect($createdBookId)->not->toBe(999999)
+        ->and($createdBookToken)->toBe($createdBook->public_token)
         ->and($createdBook->user_id)->toBe($mallory->id)
         ->and($createdBook->user_id)->not->toBe($victim->id);
 
-    $this->withToken($malloryToken)->putJson("/api/author/books/{$createdBookId}", [
+    $this->withToken($malloryToken)->putJson("/api/author/books/{$createdBookToken}", [
         'user_id' => $victim->id,
         'title' => 'Updated Ownership Spoof Attempt',
         'description' => 'Trying to transfer book ownership during update.',
@@ -274,6 +276,7 @@ test('stored xss payloads are stripped across contact, book, and admin reply inp
 
     $bookRes->assertCreated();
     $bookId = $bookRes->json('data.id');
+    $bookToken = $bookRes->json('data.public_token');
     $book = Book::findOrFail($bookId);
 
     expect($book->title)->toBe('alert(1)Clean Title')
@@ -281,14 +284,14 @@ test('stored xss payloads are stripped across contact, book, and admin reply inp
         ->and($book->description)->not->toContain('<img')
         ->and($book->description)->not->toContain('<script>');
 
-    $this->withToken($authorToken)->putJson("/api/author/books/{$bookId}", [
+    $this->withToken($authorToken)->putJson("/api/author/books/{$bookToken}", [
         'title' => '<svg/onload=alert(1)>Revised Clean Title',
         'description' => '<script>fetch("//evil.test")</script>Updated clean description with sufficient length.',
         'price' => '15.00',
         'status' => Book::STATUS_PUBLISHED,
     ])->assertOk();
 
-    $publicBookRes = $this->getJson("/api/public/books/{$bookId}")->assertOk();
+    $publicBookRes = $this->getJson("/api/public/books/{$bookToken}")->assertOk();
     expect($publicBookRes->json('data.title'))->toBe('Revised Clean Title')
         ->and($publicBookRes->json('data.description'))->not->toContain('<script>');
 
@@ -297,7 +300,7 @@ test('stored xss payloads are stripped across contact, book, and admin reply inp
     $adminToken = $admin->createToken('test')->plainTextToken;
 
     $this->app['auth']->forgetGuards();
-    $replyRes = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+    $replyRes = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->public_token}/reply", [
         'reply_message' => '<script>alert(1)</script>Thank you for writing to us today.',
     ]);
 
@@ -487,18 +490,18 @@ test('private bucket draft covers are isolated from guests and other authors and
     ]);
 
     // Guest -> 404
-    $this->get("/api/public/covers/{$draftBook->id}")->assertStatus(404);
-    $this->getJson("/api/public/books/{$draftBook->id}")->assertStatus(404);
+    $this->get("/api/public/covers/{$draftBook->public_token}")->assertStatus(404);
+    $this->getJson("/api/public/books/{$draftBook->public_token}")->assertStatus(404);
 
     // Other author -> 404
     $otherToken = $otherAuthor->createToken('test')->plainTextToken;
     $this->app['auth']->forgetGuards();
-    $this->withToken($otherToken)->get("/api/public/covers/{$draftBook->id}")->assertStatus(404);
+    $this->withToken($otherToken)->get("/api/public/covers/{$draftBook->public_token}")->assertStatus(404);
 
     // Owner -> 200 with private no-store headers
     $ownerToken = $owner->createToken('test')->plainTextToken;
     $this->app['auth']->forgetGuards();
-    $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}")
+    $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->public_token}")
         ->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -506,7 +509,7 @@ test('private bucket draft covers are isolated from guests and other authors and
     // Admin -> 200
     $adminToken = $admin->createToken('test')->plainTextToken;
     $this->app['auth']->forgetGuards();
-    $this->withToken($adminToken)->get("/api/public/covers/{$draftBook->id}")
+    $this->withToken($adminToken)->get("/api/public/covers/{$draftBook->public_token}")
         ->assertOk()
         ->assertHeader('Content-Type', 'image/png')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -526,6 +529,6 @@ test('private bucket draft covers are isolated from guests and other authors and
             'status' => Book::STATUS_PUBLISHED,
         ]);
 
-        $this->get("/api/public/covers/{$traversalBook->id}")->assertStatus(404);
+        $this->get("/api/public/covers/{$traversalBook->public_token}")->assertStatus(404);
     }
 });

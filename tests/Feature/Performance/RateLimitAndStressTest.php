@@ -134,7 +134,7 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
         $this->withServerVariables(['REMOTE_ADDR' => '10.201.3.10'])
             ->withToken($authorToken)
             ->postJson('/api/author/checkout', [
-                'book_id' => $book->id,
+                'book_token' => $book->public_token,
                 'plan_id' => $plan->id,
                 'promotion_date' => $today,
             ])
@@ -144,7 +144,7 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
     $this->withServerVariables(['REMOTE_ADDR' => '10.201.3.10'])
         ->withToken($authorToken)
         ->postJson('/api/author/checkout', [
-            'book_id' => $book->id,
+            'book_token' => $book->public_token,
             'plan_id' => $plan->id,
             'promotion_date' => $today,
         ])
@@ -160,7 +160,7 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
     $this->withServerVariables(['REMOTE_ADDR' => '10.201.3.10'])
         ->withToken($otherToken)
         ->postJson('/api/author/checkout', [
-            'book_id' => $otherBook->id,
+            'book_token' => $otherBook->public_token,
             'plan_id' => $plan->id,
             'promotion_date' => $today,
         ])
@@ -302,15 +302,15 @@ test('catalog cache serves hits and invalidates when promotion order transitions
 
     // 1. Checkout + Confirm transition invalidates cache
     $checkoutOne = $this->withToken($authorToken)->postJson('/api/author/checkout', [
-        'book_id' => $olderBookConfirm->id,
+        'book_token' => $olderBookConfirm->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => $today,
     ])->assertCreated();
 
-    $orderOneId = $checkoutOne->json('data.order.id');
+    $orderOneToken = $checkoutOne->json('data.order.public_token');
     $versionBeforeConfirm = PublicCatalogCache::version();
 
-    $this->withToken($authorToken)->postJson("/api/author/orders/{$orderOneId}/confirm")
+    $this->withToken($authorToken)->postJson("/api/author/orders/{$orderOneToken}/confirm")
         ->assertOk()
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
@@ -338,7 +338,7 @@ test('catalog cache serves hits and invalidates when promotion order transitions
 
     // 2. Webhook transition also invalidates cache
     $checkoutTwo = $this->withToken($authorToken)->postJson('/api/author/checkout', [
-        'book_id' => $olderBookWebhook->id,
+        'book_token' => $olderBookWebhook->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => $today,
     ])->assertCreated();
@@ -383,17 +383,18 @@ test('confirm and webhook replays preserve idempotency, paid_at timestamp, and c
     $token = $author->createToken('test')->plainTextToken;
 
     $checkoutRes = $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $book->id,
+        'book_token' => $book->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])->assertCreated();
 
     $orderId = $checkoutRes->json('data.order.id');
+    $orderToken = $checkoutRes->json('data.order.public_token');
     $intentId = $checkoutRes->json('data.order.stripe_payment_intent_id');
 
     // Initial confirm transitions to paid
     $versionBefore = PublicCatalogCache::version();
-    $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+    $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm")
         ->assertOk()
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
@@ -406,7 +407,7 @@ test('confirm and webhook replays preserve idempotency, paid_at timestamp, and c
 
     // Replay confirm twice
     for ($i = 0; $i < 2; $i++) {
-        $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+        $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm")
             ->assertOk()
             ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
     }

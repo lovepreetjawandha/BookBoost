@@ -106,7 +106,10 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
     $plans = ensureFourPromotionPlans();
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Elena Checkout', 'elena-checkout');
     $admin = createCheckoutTestUser(User::ROLE_ADMIN, 'Admin Blocker', 'admin-checkout');
-    $book = createCheckoutTestBook($author, ['title' => 'Harbor Lights']);
+    $book = createCheckoutTestBook($author, [
+        'title' => 'Harbor Lights',
+        'cover_image' => 'covers/harbor-lights.png',
+    ]);
 
     $authorToken = $author->createToken('test')->plainTextToken;
     $adminToken = $admin->createToken('test')->plainTextToken;
@@ -140,7 +143,7 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
 
     // Initiate checkout
     $checkoutResponse = $this->withToken($authorToken)->postJson('/api/author/checkout', [
-        'book_id' => $book->id,
+        'book_token' => $book->public_token,
         'plan_id' => $weekendPlan->id,
         'promotion_date' => $today->toDateString(),
     ]);
@@ -156,6 +159,12 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
                     'promotion_ends_at' => $today->addDays(3)->toDateString(),
                     'amount' => '49.00',
                     'status' => PromotionOrder::STATUS_PENDING,
+                    'book' => [
+                        'id' => $book->id,
+                        'public_token' => $book->public_token,
+                        'title' => 'Harbor Lights',
+                        'cover_url' => "/api/public/covers/{$book->public_token}",
+                    ],
                 ],
                 'publishable_key' => 'pk_fake_bookboost_123',
             ],
@@ -164,10 +173,12 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
         ]);
 
     $orderId = $checkoutResponse->json('data.order.id');
+    $orderToken = $checkoutResponse->json('data.order.public_token');
     $intentId = $checkoutResponse->json('data.order.stripe_payment_intent_id');
     $clientSecret = $checkoutResponse->json('data.client_secret');
 
     expect($orderId)->toBeInt()
+        ->and($orderToken)->toMatch('/^[A-Za-z0-9]{24}$/')
         ->and($intentId)->toStartWith('pi_fake_')
         ->and($clientSecret)->toContain($intentId);
 
@@ -197,11 +208,12 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
             'data' => [
                 [
                     'id',
+                    'public_token',
                     'promotion_date',
                     'promotion_ends_at',
                     'amount',
                     'status',
-                    'book' => ['id', 'title'],
+                    'book' => ['id', 'public_token', 'title', 'cover_url'],
                     'plan' => ['id', 'name', 'slug', 'duration_days'],
                 ],
             ],
@@ -238,7 +250,7 @@ test('client_supplied_amount_is_ignored_and_draft_book_is_blocked_with_422', fun
 
     // Tampered client amount is ignored; server derives $199.00 (19900 cents)
     $response = $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $publishedBook->id,
+        'book_token' => $publishedBook->public_token,
         'plan_id' => $launchPlan->id,
         'promotion_date' => $today,
         'amount' => '0.01',
@@ -253,19 +265,19 @@ test('client_supplied_amount_is_ignored_and_draft_book_is_blocked_with_422', fun
 
     // Draft book is blocked with 422
     $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $draftBook->id,
+        'book_token' => $draftBook->public_token,
         'plan_id' => $launchPlan->id,
         'promotion_date' => $today,
     ])
         ->assertStatus(422)
-        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['book_id']])
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['book_token']])
         ->assertJson(['success' => false]);
 
     expect(PromotionOrder::where('book_id', $draftBook->id)->count())->toBe(0);
 
     // Inactive plan is blocked with 422
     $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $publishedBook->id,
+        'book_token' => $publishedBook->public_token,
         'plan_id' => $inactivePlan->id,
         'promotion_date' => $today,
     ])
@@ -299,14 +311,14 @@ test('author_cannot_checkout_for_another_authors_book_or_confirm_another_authors
     $intruderToken = $intruder->createToken('test')->plainTextToken;
 
     $this->withToken($intruderToken)->postJson('/api/author/checkout', [
-        'book_id' => $ownersBook->id,
+        'book_token' => $ownersBook->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
-    $this->withToken($intruderToken)->postJson("/api/author/orders/{$ownersOrder->id}/confirm")
+    $this->withToken($intruderToken)->postJson("/api/author/orders/{$ownersOrder->public_token}/confirm")
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
@@ -331,7 +343,7 @@ test('past_promotion_date_is_rejected', function () {
     $token = $author->createToken('test')->plainTextToken;
 
     $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $book->id,
+        'book_token' => $book->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::yesterday()->toDateString(),
     ])
@@ -355,18 +367,19 @@ test('confirm_endpoint_verifies_intent_with_gateway_and_is_idempotent', function
     $token = $author->createToken('test')->plainTextToken;
 
     $checkoutResponse = $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $book->id,
+        'book_token' => $book->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])->assertCreated();
 
     $orderId = $checkoutResponse->json('data.order.id');
+    $orderToken = $checkoutResponse->json('data.order.public_token');
     $intentId = $checkoutResponse->json('data.order.stripe_payment_intent_id');
 
     // Non-succeeded PaymentIntent must not mark order paid
     $gateway->setIntentStatus($intentId, 'requires_payment_method');
 
-    $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+    $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm")
         ->assertStatus(422)
         ->assertJson(['success' => false, 'data' => null]);
 
@@ -378,12 +391,13 @@ test('confirm_endpoint_verifies_intent_with_gateway_and_is_idempotent', function
     $gateway->setIntentStatus($intentId, 'succeeded');
     $versionBeforeConfirm = PublicCatalogCache::version();
 
-    $confirmOne = $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm");
+    $confirmOne = $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm");
     $confirmOne->assertOk()
         ->assertJson([
             'success' => true,
             'data' => [
                 'id' => $orderId,
+                'public_token' => $orderToken,
                 'status' => PromotionOrder::STATUS_PAID,
             ],
             'error' => null,
@@ -398,7 +412,7 @@ test('confirm_endpoint_verifies_intent_with_gateway_and_is_idempotent', function
         ->and($versionAfterFirstConfirm)->toBeGreaterThan($versionBeforeConfirm);
 
     // Repeat confirm call is idempotent
-    $confirmTwo = $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm");
+    $confirmTwo = $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm");
     $confirmTwo->assertOk()
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
@@ -594,16 +608,16 @@ test('confirm_promotion_order_checks_gateway_outside_database_transaction_and_sh
     $token = $author->createToken('test')->plainTextToken;
 
     $checkoutResponse = $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $book->id,
+        'book_token' => $book->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])->assertCreated();
 
-    $orderId = $checkoutResponse->json('data.order.id');
+    $orderToken = $checkoutResponse->json('data.order.public_token');
     $intentId = $checkoutResponse->json('data.order.stripe_payment_intent_id');
     $spyGateway->setIntentStatus($intentId, 'succeeded');
 
-    $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+    $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm")
         ->assertOk()
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
@@ -612,7 +626,7 @@ test('confirm_promotion_order_checks_gateway_outside_database_transaction_and_sh
         ->and($gatewayCalls[0]['tx_level'])->toBe($baselineTransactionLevel);
 
     // Subsequent confirm when order is already paid short-circuits before calling gateway
-    $this->withToken($token)->postJson("/api/author/orders/{$orderId}/confirm")
+    $this->withToken($token)->postJson("/api/author/orders/{$orderToken}/confirm")
         ->assertOk()
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
@@ -635,12 +649,13 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
     $token = $author->createToken('test')->plainTextToken;
 
     $confirmCheckout = $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_id' => $bookOne->id,
+        'book_token' => $bookOne->public_token,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today()->toDateString(),
     ])->assertCreated();
 
     $confirmOrderId = $confirmCheckout->json('data.order.id');
+    $confirmOrderToken = $confirmCheckout->json('data.order.public_token');
     $confirmIntentId = $confirmCheckout->json('data.order.stripe_payment_intent_id');
     $gateway->setIntentStatus($confirmIntentId, 'succeeded');
 
@@ -669,7 +684,7 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
     Queue::assertNothingPushed();
 
     // 1. First confirm transition dispatches receipt job once
-    $this->withToken($token)->postJson("/api/author/orders/{$confirmOrderId}/confirm")
+    $this->withToken($token)->postJson("/api/author/orders/{$confirmOrderToken}/confirm")
         ->assertOk()
         ->assertJsonPath('data.status', PromotionOrder::STATUS_PAID);
 
@@ -677,7 +692,7 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
     Queue::assertPushed(SendPromotionConfirmedEmailJob::class, fn (SendPromotionConfirmedEmailJob $job): bool => $job->orderId === $confirmOrderId);
 
     // Repeat confirm and duplicate webhook for the same paid order must NOT dispatch again
-    $this->withToken($token)->postJson("/api/author/orders/{$confirmOrderId}/confirm")->assertOk();
+    $this->withToken($token)->postJson("/api/author/orders/{$confirmOrderToken}/confirm")->assertOk();
     $confirmWebhookPayload = json_encode([
         'id' => 'evt_confirm_dup',
         'type' => 'payment_intent.succeeded',
@@ -709,7 +724,7 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
         'CONTENT_TYPE' => 'application/json',
         'HTTP_STRIPE_SIGNATURE' => 't=123,v1=valid',
     ], $webhookPayload)->assertOk();
-    $this->withToken($token)->postJson("/api/author/orders/{$webhookOrder->id}/confirm")->assertOk();
+    $this->withToken($token)->postJson("/api/author/orders/{$webhookOrder->public_token}/confirm")->assertOk();
 
     Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 2);
 

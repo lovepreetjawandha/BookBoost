@@ -386,7 +386,7 @@ test('stateful_spa_login_uses_httponly_session_cookie_without_exposing_token_and
                 $sessionCookieName => $authSessionCookie->getValue(),
                 'XSRF-TOKEN' => $authXsrfValue,
             ])
-            ->get('/api/public/covers/'.$draftBook->id, [
+            ->get('/api/public/covers/'.$draftBook->public_token, [
                 'Referer' => 'http://localhost:5173/author/books',
             ]);
 

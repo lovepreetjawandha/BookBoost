@@ -22,6 +22,7 @@ class ContactInquiryResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'public_token' => $this->public_token,
             'name' => $this->name,
             'email' => $this->email,
             'message' => $this->message,

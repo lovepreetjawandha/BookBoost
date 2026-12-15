@@ -8,7 +8,6 @@ use App\Services\PublicCatalogCache;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 
@@ -79,9 +78,12 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
 
     $createdBookId = $createResponse->json('data.id');
     $createdBook = Book::findOrFail($createdBookId);
+    $createdBookToken = $createdBook->public_token;
     $firstCoverPath = $createdBook->cover_image;
 
-    expect($firstCoverPath)->toBeString()
+    expect($createResponse->json('data.public_token'))->toBe($createdBookToken)
+        ->and($createResponse->json('data.cover_url'))->toBe("/api/public/covers/{$createdBookToken}")
+        ->and($firstCoverPath)->toBeString()
         ->and($firstCoverPath)->toMatch('/^covers\/[0-9a-f\-]{36}\.png$/')
         ->and($firstCoverPath)->not->toContain('malicious-client-name')
         ->and(Storage::disk('local')->exists($firstCoverPath))->toBeTrue()
@@ -112,14 +114,15 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
         ->and(count($queries))->toBeLessThanOrEqual(6);
 
     // Show own book
-    $this->withToken($token)->getJson("/api/author/books/{$createdBookId}")
+    $this->withToken($token)->getJson("/api/author/books/{$createdBookToken}")
         ->assertOk()
         ->assertJson([
             'success' => true,
             'data' => [
                 'id' => $createdBookId,
+                'public_token' => $createdBookToken,
                 'title' => 'The Clockwork xAtlas',
-                'cover_url' => "/api/public/covers/{$createdBookId}",
+                'cover_url' => "/api/public/covers/{$createdBookToken}",
             ],
             'error' => null,
         ]);
@@ -128,7 +131,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
     $versionBeforeUpdate = PublicCatalogCache::version();
     $replacementUpload = UploadedFile::fake()->image('new-cover.jpg', 320, 480);
 
-    $updateResponse = $this->withToken($token)->post("/api/author/books/{$createdBookId}", [
+    $updateResponse = $this->withToken($token)->post("/api/author/books/{$createdBookToken}", [
         '_method' => 'PUT',
         'title' => '<i>Updated Clockwork Atlas</i>',
         'description' => '<p>Updated comprehensive description for the revised edition.</p>',
@@ -142,10 +145,12 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
             'success' => true,
             'data' => [
                 'id' => $createdBookId,
+                'public_token' => $createdBookToken,
                 'title' => 'Updated Clockwork Atlas',
                 'description' => 'Updated comprehensive description for the revised edition.',
                 'price' => '29.99',
                 'status' => Book::STATUS_DRAFT,
+                'cover_url' => "/api/public/covers/{$createdBookToken}",
             ],
             'error' => null,
         ]);
@@ -160,7 +165,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
         ->and(PublicCatalogCache::version())->toBeGreaterThan($versionBeforeUpdate);
 
     // Update via PUT without cover_image preserves existing cover
-    $this->withToken($token)->putJson("/api/author/books/{$createdBookId}", [
+    $this->withToken($token)->putJson("/api/author/books/{$createdBookToken}", [
         'title' => 'Updated Without Cover Change',
         'description' => 'Keeping the existing cover file intact on metadata update.',
         'price' => '19.00',
@@ -174,7 +179,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
     // Delete own book
     $versionBeforeDelete = PublicCatalogCache::version();
 
-    $this->withToken($token)->deleteJson("/api/author/books/{$createdBookId}")
+    $this->withToken($token)->deleteJson("/api/author/books/{$createdBookToken}")
         ->assertOk()
         ->assertJson([
             'success' => true,
@@ -193,11 +198,11 @@ test('author_cannot_view_update_or_delete_another_authors_book', function () {
     $ownersBook = createAuthorBooksTestBook($owner, ['title' => 'Private Manuscript']);
     $intruderToken = $intruder->createToken('test')->plainTextToken;
 
-    $this->withToken($intruderToken)->getJson("/api/author/books/{$ownersBook->id}")
+    $this->withToken($intruderToken)->getJson("/api/author/books/{$ownersBook->public_token}")
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
-    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownersBook->id}", [
+    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownersBook->public_token}", [
         'title' => 'Hijacked Title',
         'description' => 'Attempted unauthorized update payload.',
         'price' => '1.00',
@@ -205,7 +210,7 @@ test('author_cannot_view_update_or_delete_another_authors_book', function () {
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
-    $this->withToken($intruderToken)->post("/api/author/books/{$ownersBook->id}", [
+    $this->withToken($intruderToken)->post("/api/author/books/{$ownersBook->public_token}", [
         '_method' => 'PUT',
         'title' => 'Hijacked Multipart Title',
         'description' => 'Attempted unauthorized multipart update.',
@@ -214,12 +219,12 @@ test('author_cannot_view_update_or_delete_another_authors_book', function () {
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
-    $this->withToken($intruderToken)->deleteJson("/api/author/books/{$ownersBook->id}")
+    $this->withToken($intruderToken)->deleteJson("/api/author/books/{$ownersBook->public_token}")
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
     // Invalid payload on another author's book must still return 403 before 422 validation
-    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownersBook->id}", [
+    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownersBook->public_token}", [
         'title' => '',
         'description' => 'bad',
         'price' => '-5',
@@ -228,7 +233,7 @@ test('author_cannot_view_update_or_delete_another_authors_book', function () {
         ->assertStatus(403)
         ->assertJson(['success' => false, 'data' => null]);
 
-    $this->withToken($intruderToken)->post("/api/author/books/{$ownersBook->id}", [
+    $this->withToken($intruderToken)->post("/api/author/books/{$ownersBook->public_token}", [
         '_method' => 'PUT',
         'title' => '',
         'description' => 'bad',
@@ -256,13 +261,13 @@ test('admin_cannot_access_author_book_routes', function () {
         'description' => 'Admins should not create books on author routes.',
         'price' => '10.00',
     ])->assertStatus(403);
-    $this->withToken($adminToken)->getJson("/api/author/books/{$book->id}")->assertStatus(403);
-    $this->withToken($adminToken)->putJson("/api/author/books/{$book->id}", [
+    $this->withToken($adminToken)->getJson("/api/author/books/{$book->public_token}")->assertStatus(403);
+    $this->withToken($adminToken)->putJson("/api/author/books/{$book->public_token}", [
         'title' => 'Admin Edit Attempt',
         'description' => 'Admins should not edit books on author routes.',
         'price' => '10.00',
     ])->assertStatus(403);
-    $this->withToken($adminToken)->deleteJson("/api/author/books/{$book->id}")->assertStatus(403);
+    $this->withToken($adminToken)->deleteJson("/api/author/books/{$book->public_token}")->assertStatus(403);
 });
 
 test('upload_rejects_non_image_or_spoofed_php_payload_and_oversized_files', function () {
@@ -352,7 +357,7 @@ test('cannot_delete_book_that_has_paid_promotion_orders', function () {
         'paid_at' => now(),
     ]);
 
-    $this->withToken($token)->deleteJson("/api/author/books/{$paidBook->id}")
+    $this->withToken($token)->deleteJson("/api/author/books/{$paidBook->public_token}")
         ->assertStatus(409)
         ->assertJson([
             'success' => false,
@@ -377,7 +382,7 @@ test('cannot_delete_book_that_has_paid_promotion_orders', function () {
         'stripe_payment_intent_id' => 'pi_pending_'.uniqid('', true),
     ]);
 
-    $this->withToken($token)->deleteJson("/api/author/books/{$pendingBook->id}")
+    $this->withToken($token)->deleteJson("/api/author/books/{$pendingBook->public_token}")
         ->assertOk()
         ->assertJson(['success' => true]);
 
@@ -391,8 +396,11 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
     $token = $author->createToken('test')->plainTextToken;
 
     // 1. Store fails during DB create -> newly uploaded cover file must be cleaned up
-    Book::creating(function (): void {
-        throw new RuntimeException('Simulated DB create failure');
+    $failCreate = true;
+    Book::creating(function () use (&$failCreate): void {
+        if ($failCreate) {
+            throw new RuntimeException('Simulated DB create failure');
+        }
     });
 
     try {
@@ -404,7 +412,7 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
         ], ['Accept' => 'application/json'])
             ->assertStatus(500);
     } finally {
-        Event::forget('eloquent.creating: '.Book::class);
+        $failCreate = false;
     }
 
     expect(Storage::disk('local')->allFiles('covers'))->toBeEmpty();
@@ -418,12 +426,15 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
         'cover_image' => $existingCoverPath,
     ]);
 
-    Book::updating(function (): void {
-        throw new RuntimeException('Simulated DB update failure');
+    $failUpdate = true;
+    Book::updating(function () use (&$failUpdate): void {
+        if ($failUpdate) {
+            throw new RuntimeException('Simulated DB update failure');
+        }
     });
 
     try {
-        $this->withToken($token)->post("/api/author/books/{$book->id}", [
+        $this->withToken($token)->post("/api/author/books/{$book->public_token}", [
             '_method' => 'PUT',
             'title' => 'Attempted Replacement Title',
             'description' => 'Valid book description for failed update lifecycle test.',
@@ -432,7 +443,7 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
         ], ['Accept' => 'application/json'])
             ->assertStatus(500);
     } finally {
-        Event::forget('eloquent.updating: '.Book::class);
+        $failUpdate = false;
     }
 
     expect(Storage::disk('local')->exists($existingCoverPath))->toBeTrue()
