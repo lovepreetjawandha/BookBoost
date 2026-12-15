@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 /*
@@ -16,6 +17,9 @@ use Tests\TestCase;
 
 pest()->extend(TestCase::class)
     ->use(DatabaseTransactions::class)
+    ->beforeEach(function () {
+        Cache::flush();
+    })
     ->in('Feature', 'Unit/Models');
 
 /*
