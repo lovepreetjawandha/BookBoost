@@ -142,7 +142,8 @@ onMounted(() => {
         <!-- Orders Table & Mobile Cards -->
         <div v-else class="mt-6 space-y-8">
             <!-- Desktop Table -->
-            <div class="hidden overflow-hidden rounded-lg border border-slate-200 bg-white md:block">
+            <div class="hidden overflow-hidden rounded-lg border border-slate-200 bg-white lg:block">
+                <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-left">
                     <thead class="bg-[#F8FAFC]">
                         <tr>
@@ -239,10 +240,11 @@ onMounted(() => {
                         </tr>
                     </tbody>
                 </table>
+                </div>
             </div>
 
             <!-- Mobile Card List -->
-            <div class="space-y-4 md:hidden">
+            <div class="space-y-4 lg:hidden">
                 <article
                     v-for="order in adminStore.orders"
                     :key="order.public_token ?? order.id"

@@ -76,7 +76,7 @@ onBeforeUnmount(() => {
             :aria-label="title"
             @click.self="close"
         >
-            <div class="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-lg">
+            <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-lg">
                 <div class="flex items-start justify-between gap-4">
                     <h2 class="font-serif text-xl font-medium text-[#0F172A]">
                         {{ title }}

@@ -69,12 +69,12 @@ async function handleLogout() {
                     <span class="font-serif text-xl font-semibold tracking-tight">BookBoost</span>
                 </RouterLink>
 
-                <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
+                <nav class="hidden items-center gap-1 lg:flex" aria-label="Primary">
                     <RouterLink
                         v-for="item in navLinks"
                         :key="item.to.name"
                         :to="item.to"
-                        class="rounded-md px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+                        class="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
                         active-class="bg-slate-100 text-[#0F172A]"
                     >
                         {{ item.label }}
@@ -82,17 +82,17 @@ async function handleLogout() {
                 </nav>
             </div>
 
-            <div class="hidden items-center gap-3 md:flex">
+            <div class="hidden items-center gap-3 lg:flex">
                 <template v-if="authStore.isAuthenticated">
                     <div class="flex items-center gap-2 border-r border-slate-200 pr-3">
-                        <span class="text-sm font-medium text-[#0F172A]">
+                        <span class="max-w-[160px] truncate text-sm font-medium text-[#0F172A]">
                             {{ authStore.user?.name }}
                         </span>
                         <StatusBadge v-if="authStore.role" :status="authStore.role" />
                     </div>
                     <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A]"
+                        class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A]"
                         @click="handleLogout"
                     >
                         <LogOut class="h-4 w-4" :stroke-width="1.5" />
@@ -102,13 +102,13 @@ async function handleLogout() {
                 <template v-else>
                     <RouterLink
                         :to="{ name: 'login' }"
-                        class="rounded-md px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+                        class="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
                     >
                         Log in
                     </RouterLink>
                     <RouterLink
                         :to="{ name: 'register' }"
-                        class="rounded-md bg-[#3B499B] px-4 py-1.5 text-sm font-medium text-white transition hover:bg-[#2E3A7E]"
+                        class="whitespace-nowrap rounded-md bg-[#3B499B] px-4 py-1.5 text-sm font-medium text-white transition hover:bg-[#2E3A7E]"
                     >
                         Register as Author
                     </RouterLink>
@@ -117,7 +117,7 @@ async function handleLogout() {
 
             <button
                 type="button"
-                class="inline-flex items-center justify-center rounded-md border border-slate-200 p-2 text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A] md:hidden"
+                class="inline-flex items-center justify-center rounded-md border border-slate-200 p-2 text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A] lg:hidden"
                 :aria-expanded="mobileMenuOpen"
                 aria-label="Toggle navigation menu"
                 @click="mobileMenuOpen = !mobileMenuOpen"
@@ -129,7 +129,7 @@ async function handleLogout() {
 
         <div
             v-if="mobileMenuOpen"
-            class="border-t border-slate-200 bg-white px-4 py-4 md:hidden"
+            class="border-t border-slate-200 bg-white px-4 py-4 lg:hidden"
         >
             <nav class="flex flex-col gap-1" aria-label="Mobile navigation">
                 <RouterLink

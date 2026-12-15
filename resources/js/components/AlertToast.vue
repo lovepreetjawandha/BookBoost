@@ -30,7 +30,7 @@ const ICON_COLOR_MAP = {
     <div
         aria-live="polite"
         aria-atomic="true"
-        class="pointer-events-none fixed right-4 top-20 z-50 flex w-full max-w-sm flex-col gap-3"
+        class="pointer-events-none fixed left-4 right-4 top-20 z-50 flex flex-col gap-3 sm:left-auto sm:w-full sm:max-w-sm"
     >
         <div
             v-for="item in toastStore.toasts"

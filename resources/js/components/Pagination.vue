@@ -64,7 +64,7 @@ function goToPage(page) {
             Page {{ currentPage }} of {{ lastPage }} ({{ total }} total)
         </p>
 
-        <div class="flex items-center gap-1">
+        <div class="flex flex-wrap items-center justify-center gap-1">
             <button
                 type="button"
                 class="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-45"
