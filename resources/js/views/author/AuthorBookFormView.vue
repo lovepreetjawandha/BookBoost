@@ -15,9 +15,14 @@ import { useValidation } from '../../composables/useValidation';
 import { extractApiError } from '../../services/api';
 import { useBooksStore } from '../../stores/books';
 import { useToastStore } from '../../stores/toast';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
+import {
+    ALLOWED_COVER_FORMATS_LABEL,
+    COVER_FILE_ACCEPT,
+    validateCoverFile,
+} from '../../utils/coverValidation';
 
-const MAX_COVER_BYTES = 2 * 1024 * 1024;
-const ALLOWED_COVER_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+const coverFormatHint = `Allowed formats: ${ALLOWED_COVER_FORMATS_LABEL} (up to 2 MB).`;
 
 const route = useRoute();
 const router = useRouter();
@@ -59,6 +64,8 @@ const form = reactive({
 const existingCoverUrl = ref(null);
 const existingCoverStatus = ref('published');
 const selectedFile = ref(null);
+const rejectedCoverError = ref('');
+const rejectedFileName = ref('');
 const previewObjectUrl = ref(null);
 const fileInputRef = ref(null);
 
@@ -75,6 +82,8 @@ function revokePreviewUrl() {
 function clearSelectedFile() {
     revokePreviewUrl();
     selectedFile.value = null;
+    rejectedCoverError.value = '';
+    rejectedFileName.value = '';
     if (fileInputRef.value) {
         fileInputRef.value.value = '';
     }
@@ -94,35 +103,32 @@ function resetFormState() {
     form.status = 'published';
 }
 
-function validateCoverFile(file) {
-    if (!file) {
-        return true;
+function applyCoverValidation(file) {
+    const result = validateCoverFile(file);
+    if (!result.valid) {
+        setFieldError('cover_image', result.error);
+        return result;
     }
 
-    if (!ALLOWED_COVER_MIMES.includes(file.type)) {
-        setFieldError('cover_image', 'Cover image must be a JPEG, PNG, or WebP file.');
-        return false;
-    }
-
-    if (file.size > MAX_COVER_BYTES) {
-        setFieldError('cover_image', 'Cover image must be 2 MB or smaller.');
-        return false;
-    }
-
-    return true;
+    return result;
 }
 
 function handleFileChange(event) {
     clearError('cover_image');
+    rejectedCoverError.value = '';
+    rejectedFileName.value = '';
     const file = event.target?.files?.[0] ?? null;
 
     if (!file) {
         return;
     }
 
-    if (!validateCoverFile(file)) {
+    const validation = applyCoverValidation(file);
+    if (!validation.valid) {
         revokePreviewUrl();
         selectedFile.value = null;
+        rejectedCoverError.value = validation.error;
+        rejectedFileName.value = file.name || 'selected file';
         if (fileInputRef.value) {
             fileInputRef.value.value = '';
         }
@@ -176,7 +182,12 @@ function validateClient() {
         valid = false;
     }
 
-    if (selectedFile.value && !validateCoverFile(selectedFile.value)) {
+    if (rejectedCoverError.value) {
+        setFieldError('cover_image', rejectedCoverError.value);
+        generalError.value = `Please fix the cover image before saving: use only allowed image formats (${ALLOWED_COVER_FORMATS_LABEL}) up to 2 MB, or clear the invalid file.`;
+        valid = false;
+    } else if (selectedFile.value && !applyCoverValidation(selectedFile.value).valid) {
+        generalError.value = `Please fix the cover image before saving: use only allowed image formats (${ALLOWED_COVER_FORMATS_LABEL}) up to 2 MB.`;
         valid = false;
     }
 
@@ -204,7 +215,7 @@ async function loadExistingBook() {
         form.description = book.description ?? '';
         form.price = book.price !== undefined && book.price !== null ? String(book.price) : '';
         form.status = book.status === 'draft' ? 'draft' : 'published';
-        existingCoverUrl.value = book.cover_url ?? null;
+        existingCoverUrl.value = resolveBookCoverUrl(book);
         existingCoverStatus.value = form.status;
         document.title = `Edit ${book.title} — BookBoost`;
     } catch (error) {
@@ -342,7 +353,14 @@ onBeforeUnmount(() => {
             <div class="grid gap-8 md:grid-cols-12">
                 <!-- Cover Preview & Upload Column -->
                 <div class="md:col-span-4">
-                    <div class="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4">
+                    <div
+                        class="rounded-lg border p-4 transition"
+                        :class="
+                            getError('cover_image')
+                                ? 'border-rose-300 bg-rose-50/40'
+                                : 'border-slate-200 bg-[#F8FAFC]'
+                        "
+                    >
                         <p class="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
                             Cover Preview
                         </p>
@@ -367,7 +385,7 @@ onBeforeUnmount(() => {
                                 id="book-cover-input"
                                 label="Cover image"
                                 :error="getError('cover_image')"
-                                hint="JPEG, PNG, or WebP up to 2 MB."
+                                :hint="coverFormatHint"
                             >
                                 <template #default="{ fieldId }">
                                     <div class="flex flex-col gap-2">
@@ -382,19 +400,19 @@ onBeforeUnmount(() => {
                                             :id="fieldId"
                                             ref="fileInputRef"
                                             type="file"
-                                            accept="image/jpeg,image/png,image/webp"
+                                            :accept="COVER_FILE_ACCEPT"
                                             class="sr-only"
                                             @change="handleFileChange"
                                         />
 
                                         <button
-                                            v-if="selectedFile"
+                                            v-if="selectedFile || rejectedFileName"
                                             type="button"
                                             class="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A]"
                                             @click="clearSelectedFile"
                                         >
                                             <X class="h-3.5 w-3.5" :stroke-width="1.5" />
-                                            <span>Remove selected file</span>
+                                            <span>{{ rejectedFileName ? 'Clear invalid file' : 'Remove selected file' }}</span>
                                         </button>
                                     </div>
                                 </template>
@@ -402,6 +420,9 @@ onBeforeUnmount(() => {
 
                             <p v-if="selectedFile" class="mt-2 truncate text-xs text-[#475569] tabular-nums">
                                 {{ selectedFile.name }} ({{ (selectedFile.size / 1024).toFixed(0) }} KB)
+                            </p>
+                            <p v-else-if="rejectedFileName" class="mt-2 truncate text-xs text-rose-700">
+                                Rejected: {{ rejectedFileName }}
                             </p>
                         </div>
                     </div>

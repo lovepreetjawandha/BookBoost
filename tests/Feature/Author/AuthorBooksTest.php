@@ -451,3 +451,105 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
         ->and($book->fresh()->title)->toBe('Existing Cover Book')
         ->and($book->fresh()->cover_image)->toBe($existingCoverPath);
 });
+
+function createAuthorTestImageBytes(string $format): string
+{
+    $image = imagecreatetruecolor(12, 16);
+
+    try {
+        ob_start();
+        match ($format) {
+            'gif' => imagegif($image),
+            'bmp' => imagebmp($image),
+            'avif' => imageavif($image),
+            'webp' => imagewebp($image),
+            'jpg', 'jpeg' => imagejpeg($image),
+            default => imagepng($image),
+        };
+
+        return (string) ob_get_clean();
+    } finally {
+        imagedestroy($image);
+    }
+}
+
+test('author_can_upload_additional_allowed_image_formats_and_cover_version_changes_on_replace', function () {
+    Storage::fake('local');
+
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Format Author', 'format-author');
+    $token = $author->createToken('test')->plainTextToken;
+
+    $bookWithoutCover = $this->withToken($token)->postJson('/api/author/books', [
+        'title' => 'No Cover Yet',
+        'description' => 'Book created without a cover image first.',
+        'price' => '15.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertCreated();
+
+    expect($bookWithoutCover->json('data.cover_url'))->toBeNull()
+        ->and($bookWithoutCover->json('data.cover_version'))->toBeNull();
+
+    $bookToken = $bookWithoutCover->json('data.public_token');
+    $previousVersion = null;
+
+    foreach (['gif', 'bmp', 'avif', 'jpg'] as $ext) {
+        $upload = UploadedFile::fake()->createWithContent(
+            "sample-cover.{$ext}",
+            createAuthorTestImageBytes($ext)
+        );
+
+        $updateResponse = $this->withToken($token)->post("/api/author/books/{$bookToken}", [
+            '_method' => 'PUT',
+            'title' => "Book With {$ext} Cover",
+            'description' => 'Book description updated alongside cover format replacement.',
+            'price' => '18.50',
+            'status' => Book::STATUS_PUBLISHED,
+            'cover_image' => $upload,
+        ], ['Accept' => 'application/json']);
+
+        $updateResponse->assertOk();
+
+        $coverVersion = $updateResponse->json('data.cover_version');
+        $book = Book::where('public_token', $bookToken)->firstOrFail();
+
+        expect($updateResponse->json('data.cover_url'))->toBe("/api/public/covers/{$bookToken}")
+            ->and($coverVersion)->toBeString()->not->toBe('')
+            ->and($coverVersion)->not->toBe($previousVersion)
+            ->and($book->cover_image)->toMatch("/^covers\/[0-9a-f\-]{36}\.{$ext}$/")
+            ->and(Storage::disk('local')->exists($book->cover_image))->toBeTrue();
+
+        $previousVersion = $coverVersion;
+    }
+});
+
+test('upload_rejects_disallowed_formats_such_as_svg_with_clear_allowed_formats_message', function () {
+    Storage::fake('local');
+
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'SVG Reject Author', 'svg-reject');
+    $token = $author->createToken('test')->plainTextToken;
+
+    $svgUpload = UploadedFile::fake()->createWithContent(
+        'cover.svg',
+        '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    );
+
+    $response = $this->withToken($token)->post('/api/author/books', [
+        'title' => 'Disallowed Format Book',
+        'description' => 'Trying to upload an SVG file as cover artwork.',
+        'price' => '12.00',
+        'cover_image' => $svgUpload,
+    ], ['Accept' => 'application/json']);
+
+    $response->assertStatus(422)
+        ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['cover_image']])
+        ->assertJson(['success' => false]);
+
+    $coverError = (string) $response->json('errors.cover_image.0');
+    expect($coverError)->toContain('JPG')
+        ->and($coverError)->toContain('PNG')
+        ->and($coverError)->toContain('WebP')
+        ->and($coverError)->toContain('GIF')
+        ->and($coverError)->toContain('BMP')
+        ->and($coverError)->toContain('AVIF')
+        ->and(Storage::disk('local')->allFiles('covers'))->toBeEmpty();
+});

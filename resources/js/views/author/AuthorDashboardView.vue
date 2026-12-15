@@ -17,6 +17,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useBooksStore } from '../../stores/books';
 import { usePromotionsStore } from '../../stores/promotions';
 import { authorBookEditRoute, authorPromoteRoute } from '../../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const authStore = useAuthStore();
@@ -309,7 +310,7 @@ onMounted(() => {
                             <div class="flex min-w-0 items-center gap-3.5">
                                 <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                                     <BookCoverImage
-                                        :src="book.cover_url"
+                                        :src="resolveBookCoverUrl(book)"
                                         :alt="`Cover for ${book.title}`"
                                         :status="book.status"
                                     />

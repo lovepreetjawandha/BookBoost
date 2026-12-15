@@ -19,6 +19,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useBooksStore } from '../../stores/books';
 import { useToastStore } from '../../stores/toast';
 import { bookDetailRoute } from '../../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 
 const authStore = useAuthStore();
 const booksStore = useBooksStore();
@@ -255,8 +256,8 @@ onMounted(() => {
                                         class="aspect-[3/4] w-12 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]"
                                     >
                                         <img
-                                            v-if="book.cover_url"
-                                            :src="book.cover_url"
+                                            v-if="resolveBookCoverUrl(book)"
+                                            :src="resolveBookCoverUrl(book)"
                                             :alt="`Cover for ${book.title}`"
                                             class="h-full w-full object-cover"
                                         />

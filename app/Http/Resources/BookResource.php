@@ -38,6 +38,7 @@ class BookResource extends JsonResource
             'price' => number_format((float) $this->price, 2, '.', ''),
             'status' => $this->status,
             'cover_url' => $this->cover_image ? '/api/public/covers/'.$this->public_token : null,
+            'cover_version' => self::coverVersion($this->cover_image),
             'is_featured' => $activePromotion !== null,
             'active_promotion_plan' => $activePromotion && $activePlan ? [
                 'id' => $activePlan->id,
@@ -52,5 +53,17 @@ class BookResource extends JsonResource
             ] : null,
             'created_at' => $this->created_at?->toISOString(),
         ];
+    }
+
+    /**
+     * Compute a deterministic cache-busting version token from the stored cover path.
+     */
+    public static function coverVersion(?string $coverImage): ?string
+    {
+        if (! is_string($coverImage) || $coverImage === '') {
+            return null;
+        }
+
+        return substr(md5($coverImage), 0, 12);
     }
 }

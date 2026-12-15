@@ -705,3 +705,45 @@ test('cover_controller_supports_x_accel_redirect_and_x_sendfile_drivers_while_en
         ->and((string) $sendfileOwnerDraft->headers->get('Cache-Control'))->toContain('no-store')
         ->and($sendfileOwnerDraft->getContent())->toBe('');
 });
+
+test('public_book_detail_exposes_cover_version_and_streams_additional_cover_formats', function () {
+    Storage::fake('local');
+
+    $author = createPublicTestUser(User::ROLE_AUTHOR, 'Cover Stream Author', 'cover-stream');
+
+    $image = imagecreatetruecolor(10, 10);
+    ob_start();
+    imagegif($image);
+    $gifBytes = (string) ob_get_clean();
+    imagedestroy($image);
+
+    $gifPath = 'covers/public-'.uniqid('', true).'.gif';
+    Storage::disk('local')->put($gifPath, $gifBytes);
+
+    $book = createPublicTestBook($author, [
+        'cover_image' => $gifPath,
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $detailRes = $this->getJson("/api/public/books/{$book->public_token}")
+        ->assertOk();
+
+    $initialVersion = $detailRes->json('data.cover_version');
+    expect($initialVersion)->toBeString()->not->toBe('');
+
+    $this->get("/api/public/covers/{$book->public_token}?v={$initialVersion}")
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/gif')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    $newPath = 'covers/public-'.uniqid('', true).'.jpg';
+    Storage::disk('local')->put($newPath, createMinimalPngBytes());
+    $book->update(['cover_image' => $newPath]);
+
+    $updatedDetailRes = $this->getJson("/api/public/books/{$book->public_token}")
+        ->assertOk();
+
+    expect($updatedDetailRes->json('data.cover_version'))
+        ->toBeString()
+        ->not->toBe($initialVersion);
+});

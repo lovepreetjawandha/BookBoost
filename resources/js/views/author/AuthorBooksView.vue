@@ -19,6 +19,7 @@ import { extractApiError } from '../../services/api';
 import { useBooksStore } from '../../stores/books';
 import { useToastStore } from '../../stores/toast';
 import { authorBookEditRoute, authorPromoteRoute, bookDetailRoute } from '../../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const route = useRoute();
@@ -303,7 +304,7 @@ onMounted(() => {
                                 <div class="flex items-center gap-3.5">
                                     <div class="h-16 w-11 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                                         <BookCoverImage
-                                            :src="book.cover_url"
+                                            :src="resolveBookCoverUrl(book)"
                                             :alt="`Cover for ${book.title}`"
                                             :status="book.status"
                                         />
@@ -392,7 +393,7 @@ onMounted(() => {
                     <div class="flex gap-3.5">
                         <div class="h-20 w-14 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                             <BookCoverImage
-                                :src="book.cover_url"
+                                :src="resolveBookCoverUrl(book)"
                                 :alt="`Cover for ${book.title}`"
                                 :status="book.status"
                                 icon-class="h-5 w-5"

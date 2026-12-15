@@ -7,6 +7,7 @@ import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { useAdminStore } from '../../stores/admin';
 import { bookDetailRoute } from '../../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const route = useRoute();
@@ -177,8 +178,8 @@ onMounted(() => {
                                 <div class="flex items-center gap-3.5">
                                     <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                                         <img
-                                            v-if="order.book?.cover_url && order.book?.status === 'published'"
-                                            :src="order.book.cover_url"
+                                            v-if="resolveBookCoverUrl(order.book) && order.book?.status === 'published'"
+                                            :src="resolveBookCoverUrl(order.book)"
                                             :alt="`Cover for ${order.book.title}`"
                                             class="h-full w-full object-cover"
                                         />
@@ -254,8 +255,8 @@ onMounted(() => {
                         <div class="flex min-w-0 items-center gap-3">
                             <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                                 <img
-                                    v-if="order.book?.cover_url && order.book?.status === 'published'"
-                                    :src="order.book.cover_url"
+                                    v-if="resolveBookCoverUrl(order.book) && order.book?.status === 'published'"
+                                    :src="resolveBookCoverUrl(order.book)"
                                     :alt="`Cover for ${order.book.title}`"
                                     class="h-full w-full object-cover"
                                 />

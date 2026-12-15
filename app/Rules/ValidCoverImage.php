@@ -7,20 +7,32 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Http\UploadedFile;
 
 /**
- * Verifies that an uploaded cover file is a genuine JPEG, PNG, or WebP image via getimagesize and MIME inspection.
+ * Verifies that an uploaded cover file is a genuine JPEG, PNG, WebP, GIF, BMP, or AVIF image via getimagesize and MIME inspection.
  */
 class ValidCoverImage implements ValidationRule
 {
+    public const ALLOWED_FORMATS_LABEL = 'JPG, JPEG, PNG, WebP, GIF, BMP, or AVIF';
+
     private const ALLOWED_IMAGE_TYPES = [
         IMAGETYPE_JPEG,
         IMAGETYPE_PNG,
         IMAGETYPE_WEBP,
+        IMAGETYPE_GIF,
+        IMAGETYPE_BMP,
+        IMAGETYPE_AVIF,
     ];
 
     private const ALLOWED_MIMES = [
         'image/jpeg',
+        'image/pjpeg',
         'image/png',
+        'image/x-png',
         'image/webp',
+        'image/gif',
+        'image/bmp',
+        'image/x-ms-bmp',
+        'image/x-bmp',
+        'image/avif',
     ];
 
     /**
@@ -43,7 +55,7 @@ class ValidCoverImage implements ValidationRule
 
         $mime = $value->getMimeType();
         if (! is_string($mime) || ! in_array($mime, self::ALLOWED_MIMES, true)) {
-            $fail('The :attribute must be a valid JPEG, PNG, or WebP image.');
+            $fail('Please upload an allowed image format only ('.self::ALLOWED_FORMATS_LABEL.').');
 
             return;
         }
@@ -56,7 +68,7 @@ class ValidCoverImage implements ValidationRule
             || ! in_array($imageInfo[2] ?? 0, self::ALLOWED_IMAGE_TYPES, true)
             || ! in_array($imageInfo['mime'] ?? '', self::ALLOWED_MIMES, true)
         ) {
-            $fail('The :attribute failed image integrity verification.');
+            $fail('The :attribute failed image integrity verification. Please upload an allowed image format only ('.self::ALLOWED_FORMATS_LABEL.').');
         }
     }
 }

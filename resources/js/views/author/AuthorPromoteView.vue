@@ -22,6 +22,7 @@ import { useBooksStore } from '../../stores/books';
 import { usePromotionsStore } from '../../stores/promotions';
 import { useToastStore } from '../../stores/toast';
 import { authorBookEditRoute } from '../../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 import {
     addDaysToDateString,
     formatCurrency,
@@ -776,8 +777,8 @@ onBeforeUnmount(() => {
                     <div class="mt-5 flex items-center gap-3.5 rounded-md border border-slate-200 bg-white p-3.5">
                         <div class="h-16 w-11 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                             <img
-                                v-if="checkoutSession?.order?.book?.cover_url"
-                                :src="checkoutSession.order.book.cover_url"
+                                v-if="resolveBookCoverUrl(checkoutSession?.order?.book)"
+                                :src="resolveBookCoverUrl(checkoutSession?.order?.book)"
                                 :alt="`Cover for ${checkoutSession.order.book.title}`"
                                 class="h-full w-full object-cover"
                             />

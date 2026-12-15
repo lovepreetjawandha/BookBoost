@@ -38,6 +38,7 @@ class PromotionOrderResource extends JsonResource
                 'title' => $this->book->title,
                 'status' => $this->book->status ?? null,
                 'cover_url' => $this->book->cover_image ? '/api/public/covers/'.$this->book->public_token : null,
+                'cover_version' => BookResource::coverVersion($this->book->cover_image),
             ] : null),
             'plan' => $this->whenLoaded('plan', fn (): ?array => $this->plan ? [
                 'id' => $this->plan->id,

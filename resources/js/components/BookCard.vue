@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router';
 import { BookOpen } from 'lucide-vue-next';
 import StatusBadge from './StatusBadge.vue';
 import { bookDetailRoute } from '../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../utils/coverUrl';
 
 const props = defineProps({
     book: {
@@ -40,8 +41,8 @@ const formattedPrice = computed(() => {
             class="relative block aspect-[3/4] overflow-hidden border-b border-slate-200 bg-[#F8FAFC]"
         >
             <img
-                v-if="book.cover_url"
-                :src="book.cover_url"
+                v-if="resolveBookCoverUrl(book)"
+                :src="resolveBookCoverUrl(book)"
                 :alt="`Cover for ${book.title}`"
                 class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
                 loading="lazy"

@@ -8,6 +8,7 @@ import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { usePromotionsStore } from '../../stores/promotions';
 import { bookDetailRoute } from '../../utils/bookRoutes';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 const route = useRoute();
@@ -182,7 +183,7 @@ onMounted(() => {
                                 <div class="flex items-center gap-3.5">
                                     <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                                         <BookCoverImage
-                                            :src="order.book?.cover_url"
+                                            :src="resolveBookCoverUrl(order.book)"
                                             :alt="order.book?.title ? `Cover for ${order.book.title}` : 'Book cover'"
                                             :status="order.book?.status"
                                         />
@@ -246,7 +247,7 @@ onMounted(() => {
                         <div class="flex min-w-0 items-center gap-3">
                             <div class="h-14 w-10 shrink-0 overflow-hidden rounded border border-slate-200 bg-[#F8FAFC]">
                                 <BookCoverImage
-                                    :src="order.book?.cover_url"
+                                    :src="resolveBookCoverUrl(order.book)"
                                     :alt="order.book?.title ? `Cover for ${order.book.title}` : 'Book cover'"
                                     :status="order.book?.status"
                                 />

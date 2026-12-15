@@ -14,8 +14,15 @@ class StoreCoverImageAction
 {
     private const MIME_EXTENSION_MAP = [
         'image/jpeg' => 'jpg',
+        'image/pjpeg' => 'jpg',
         'image/png' => 'png',
+        'image/x-png' => 'png',
         'image/webp' => 'webp',
+        'image/gif' => 'gif',
+        'image/bmp' => 'bmp',
+        'image/x-ms-bmp' => 'bmp',
+        'image/x-bmp' => 'bmp',
+        'image/avif' => 'avif',
     ];
 
     /**

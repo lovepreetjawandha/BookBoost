@@ -5,6 +5,7 @@ import { ArrowLeft, BookOpen, Calendar, ChevronRight, Mail, User } from 'lucide-
 import StatusBadge from '../../components/StatusBadge.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useBooksStore } from '../../stores/books';
+import { resolveBookCoverUrl } from '../../utils/coverUrl';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -177,8 +178,8 @@ onMounted(() => {
                         class="aspect-[3/4] overflow-hidden rounded-lg border border-slate-200 bg-[#F8FAFC]"
                     >
                         <img
-                            v-if="book.cover_url"
-                            :src="book.cover_url"
+                            v-if="resolveBookCoverUrl(book)"
+                            :src="resolveBookCoverUrl(book)"
                             :alt="`Cover for ${book.title}`"
                             class="h-full w-full object-cover"
                         />

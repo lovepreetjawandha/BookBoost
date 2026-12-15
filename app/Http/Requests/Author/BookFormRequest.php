@@ -52,7 +52,23 @@ abstract class BookFormRequest extends FormRequest
             'description' => ['required', 'string', 'min:10', 'max:5000'],
             'price' => ['required', 'numeric', 'min:0', 'max:999.99'],
             'status' => ['sometimes', Rule::in([Book::STATUS_DRAFT, Book::STATUS_PUBLISHED])],
-            'cover_image' => ['nullable', 'file', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048', new ValidCoverImage],
+            'cover_image' => ['nullable', 'file', 'image', 'mimes:jpeg,jpg,png,webp,gif,bmp,avif', 'max:2048', new ValidCoverImage],
+        ];
+    }
+
+    /**
+     * Return explicit, user-friendly validation messages for cover image formats and size limits.
+     *
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        $formatMessage = 'Please upload an allowed image format only ('.ValidCoverImage::ALLOWED_FORMATS_LABEL.').';
+
+        return [
+            'cover_image.image' => $formatMessage,
+            'cover_image.mimes' => $formatMessage,
+            'cover_image.max' => 'Cover image must be 2 MB or smaller.',
         ];
     }
 }
