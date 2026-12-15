@@ -1,0 +1,510 @@
+<?php
+
+use App\Models\Book;
+use App\Models\ContactInquiry;
+use App\Models\PromotionOrder;
+use App\Models\PromotionPlan;
+use App\Models\User;
+use App\Services\Contracts\PaymentGatewayInterface;
+use App\Services\PublicCatalogCache;
+use App\Services\StripePaymentService;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\Fakes\FakePaymentGateway;
+
+function createPentestUser(string $role = User::ROLE_AUTHOR, string $name = 'Pentest User', string $prefix = 'pentest'): User
+{
+    $user = new User([
+        'name' => $name,
+        'email' => $prefix.'-'.uniqid('', true).'@bookboost.test',
+        'password' => Hash::make('Password123!'),
+    ]);
+    $user->role = $role;
+    $user->save();
+
+    return $user;
+}
+
+function createPentestBook(User $author, array $overrides = []): Book
+{
+    return Book::create(array_merge([
+        'user_id' => $author->id,
+        'title' => 'Pentest Book '.uniqid('', true),
+        'description' => 'A legitimate book description used for security verification.',
+        'cover_image' => null,
+        'price' => '14.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ], $overrides));
+}
+
+function createPentestPlan(): PromotionPlan
+{
+    return PromotionPlan::create([
+        'name' => 'Pentest Spotlight',
+        'slug' => 'pentest-plan-'.uniqid('', true),
+        'price' => '49.00',
+        'description' => 'Security test promotion plan.',
+        'duration_days' => 3,
+        'active' => true,
+    ]);
+}
+
+function pentestMinimalPngBytes(): string
+{
+    return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+}
+
+test('idor matrix blocks guest, admin, and cross-author access across author and admin routes', function () {
+    config()->set('services.brevo.api_key', 'xkeysib-pentest-key');
+    config()->set('mail.from.address', 'noreply@bookboost.test');
+    config()->set('mail.from.name', 'BookBoost');
+    Http::fake([
+        'https://api.brevo.com/v3/smtp/email' => Http::response(['messageId' => '<pentest@brevo>'], 201),
+    ]);
+
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $owner = createPentestUser(User::ROLE_AUTHOR, 'Owner Author', 'idor-owner');
+    $intruder = createPentestUser(User::ROLE_AUTHOR, 'Intruder Author', 'idor-intruder');
+    $admin = createPentestUser(User::ROLE_ADMIN, 'Platform Admin', 'idor-admin');
+
+    $ownerBook = createPentestBook($owner, ['title' => 'Owner Confidential Book']);
+    $plan = createPentestPlan();
+    $ownerOrder = PromotionOrder::create([
+        'user_id' => $owner->id,
+        'book_id' => $ownerBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_idor_'.uniqid('', true),
+    ]);
+
+    $inquiry = new ContactInquiry([
+        'name' => 'Reader Inquiry',
+        'email' => 'reader-'.uniqid('', true).'@bookboost.test',
+        'message' => 'Can you tell me more about upcoming featured books?',
+    ]);
+    $inquiry->status = ContactInquiry::STATUS_PENDING;
+    $inquiry->save();
+
+    $intruderToken = $intruder->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    // 1. Unauthenticated guest -> 401 across all protected author and admin routes
+    $this->getJson('/api/author/books')->assertStatus(401);
+    $this->postJson('/api/author/books', [])->assertStatus(401);
+    $this->getJson("/api/author/books/{$ownerBook->id}")->assertStatus(401);
+    $this->putJson("/api/author/books/{$ownerBook->id}", [])->assertStatus(401);
+    $this->deleteJson("/api/author/books/{$ownerBook->id}")->assertStatus(401);
+    $this->postJson('/api/author/checkout', [])->assertStatus(401);
+    $this->postJson("/api/author/orders/{$ownerOrder->id}/confirm")->assertStatus(401);
+
+    $this->getJson('/api/admin/authors')->assertStatus(401);
+    $this->getJson('/api/admin/orders')->assertStatus(401);
+    $this->getJson('/api/admin/inquiries')->assertStatus(401);
+    $this->postJson("/api/admin/inquiries/{$inquiry->id}/reply", ['reply_message' => 'Unauthorized reply attempt.'])->assertStatus(401);
+    $this->getJson('/api/admin/subscribers')->assertStatus(401);
+
+    // 2. Cross-author IDOR -> 403 and no state mutation
+    $this->app['auth']->forgetGuards();
+    $intruderBooks = $this->withToken($intruderToken)->getJson('/api/author/books')->assertOk();
+    expect(collect($intruderBooks->json('data'))->pluck('id')->all())->not->toContain($ownerBook->id);
+
+    $this->withToken($intruderToken)->getJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
+    $this->withToken($intruderToken)->putJson("/api/author/books/{$ownerBook->id}", [
+        'title' => 'Tampered Title',
+        'description' => 'Tampered book description from another author.',
+        'price' => '1.00',
+    ])->assertStatus(403);
+    $this->withToken($intruderToken)->deleteJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
+
+    $this->withToken($intruderToken)->postJson('/api/author/checkout', [
+        'book_id' => $ownerBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ])->assertStatus(403);
+
+    $this->withToken($intruderToken)->postJson("/api/author/orders/{$ownerOrder->id}/confirm")->assertStatus(403);
+
+    // Intruder blocked from all 5 admin endpoints -> 403
+    $this->withToken($intruderToken)->getJson('/api/admin/authors')->assertStatus(403);
+    $this->withToken($intruderToken)->getJson('/api/admin/orders')->assertStatus(403);
+    $this->withToken($intruderToken)->getJson('/api/admin/inquiries')->assertStatus(403);
+    $this->withToken($intruderToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+        'reply_message' => 'Author attempting admin reply.',
+    ])->assertStatus(403);
+    $this->withToken($intruderToken)->getJson('/api/admin/subscribers')->assertStatus(403);
+
+    expect($ownerBook->fresh()->title)->toBe('Owner Confidential Book')
+        ->and($ownerOrder->fresh()->status)->toBe(PromotionOrder::STATUS_PENDING)
+        ->and($gateway->getCreatedIntents())->toHaveCount(0);
+
+    // 3. Admin blocked from author-scoped routes -> 403, allowed on all 5 admin endpoints -> 200
+    $this->app['auth']->forgetGuards();
+    $this->withToken($adminToken)->getJson('/api/author/books')->assertStatus(403);
+    $this->withToken($adminToken)->postJson('/api/author/books', [
+        'title' => 'Admin Book Attempt',
+        'description' => 'Admin should not create author books.',
+        'price' => '10.00',
+    ])->assertStatus(403);
+    $this->withToken($adminToken)->getJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
+    $this->withToken($adminToken)->putJson("/api/author/books/{$ownerBook->id}", [
+        'title' => 'Admin Edit Attempt',
+        'description' => 'Admin should not edit author books.',
+        'price' => '10.00',
+    ])->assertStatus(403);
+    $this->withToken($adminToken)->deleteJson("/api/author/books/{$ownerBook->id}")->assertStatus(403);
+    $this->withToken($adminToken)->postJson('/api/author/checkout', [
+        'book_id' => $ownerBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ])->assertStatus(403);
+    $this->withToken($adminToken)->postJson("/api/author/orders/{$ownerOrder->id}/confirm")->assertStatus(403);
+
+    $this->withToken($adminToken)->getJson('/api/admin/authors')->assertOk();
+    $this->withToken($adminToken)->getJson('/api/admin/orders')->assertOk();
+    $this->withToken($adminToken)->getJson('/api/admin/inquiries')->assertOk();
+    $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+        'reply_message' => 'Thank you for reaching out to BookBoost support.',
+    ])->assertOk();
+    $this->withToken($adminToken)->getJson('/api/admin/subscribers')->assertOk();
+});
+
+test('mass assignment cannot escalate role during registration or reassign book ownership', function () {
+    $email = 'escalate-'.uniqid('', true).'@bookboost.test';
+
+    $registerRes = $this->postJson('/api/auth/register', [
+        'name' => 'Mallory Escalator',
+        'email' => $email,
+        'password' => 'Password123!',
+        'password_confirmation' => 'Password123!',
+        'role' => User::ROLE_ADMIN,
+        'is_admin' => true,
+    ]);
+
+    $registerRes->assertCreated()
+        ->assertJsonPath('data.user.role', User::ROLE_AUTHOR);
+
+    $mallory = User::where('email', $email)->firstOrFail();
+    $malloryToken = $registerRes->json('data.token');
+
+    expect($mallory->role)->toBe(User::ROLE_AUTHOR);
+
+    $this->app['auth']->forgetGuards();
+    $this->withToken($malloryToken)->getJson('/api/admin/authors')->assertStatus(403);
+
+    // Attempt to create and update a book with another author's user_id
+    $victim = createPentestUser(User::ROLE_AUTHOR, 'Victim Author', 'victim');
+
+    $createRes = $this->withToken($malloryToken)->postJson('/api/author/books', [
+        'user_id' => $victim->id,
+        'id' => 999999,
+        'title' => 'Ownership Spoof Attempt',
+        'description' => 'Trying to assign this book to another author account.',
+        'price' => '15.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $createRes->assertCreated();
+    $createdBookId = $createRes->json('data.id');
+    $createdBook = Book::findOrFail($createdBookId);
+
+    expect($createdBookId)->not->toBe(999999)
+        ->and($createdBook->user_id)->toBe($mallory->id)
+        ->and($createdBook->user_id)->not->toBe($victim->id);
+
+    $this->withToken($malloryToken)->putJson("/api/author/books/{$createdBookId}", [
+        'user_id' => $victim->id,
+        'title' => 'Updated Ownership Spoof Attempt',
+        'description' => 'Trying to transfer book ownership during update.',
+        'price' => '18.00',
+    ])->assertOk();
+
+    expect($createdBook->fresh()->user_id)->toBe($mallory->id);
+});
+
+test('stored xss payloads are stripped across contact, book, and admin reply inputs', function () {
+    config()->set('services.brevo.api_key', 'xkeysib-pentest-xss');
+    config()->set('mail.from.address', 'noreply@bookboost.test');
+    config()->set('mail.from.name', 'BookBoost');
+    Http::fake([
+        'https://api.brevo.com/v3/smtp/email' => Http::response(['messageId' => '<xss@brevo>'], 201),
+    ]);
+
+    // 1. Contact inquiry strips script/img/html tags
+    $contactRes = $this->postJson('/api/public/contact', [
+        'name' => '<script>alert(1)</script>Alice <img src=x onerror=alert(1)>',
+        'email' => 'alice.xss@bookboost.test',
+        'message' => '<svg onload=alert(1)>Hello team, please review <script>document.cookie</script>this inquiry.',
+    ]);
+
+    $contactRes->assertCreated();
+    $inquiry = ContactInquiry::findOrFail($contactRes->json('data.inquiry.id'));
+
+    expect($inquiry->name)->not->toContain('<script>')
+        ->and($inquiry->name)->not->toContain('<img')
+        ->and($inquiry->name)->toBe('alert(1)Alice')
+        ->and($inquiry->message)->not->toContain('<svg')
+        ->and($inquiry->message)->not->toContain('<script>');
+
+    // Pure HTML tag payload leaves empty/short string and is rejected with 422
+    $this->postJson('/api/public/contact', [
+        'name' => '<script></script>',
+        'email' => 'empty-xss@bookboost.test',
+        'message' => '<iframe src="javascript:alert(1)"></iframe>',
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['name', 'message']]);
+
+    // 2. Book create & update strip XSS tags and serve sanitized content publicly
+    $author = createPentestUser(User::ROLE_AUTHOR, 'XSS Author', 'xss-author');
+    $authorToken = $author->createToken('test')->plainTextToken;
+
+    $bookRes = $this->withToken($authorToken)->postJson('/api/author/books', [
+        'title' => '<script>alert(1)</script>Clean <b>Title</b>',
+        'description' => '<img src=x onerror=alert(1)>A thrilling story with <script>evil()</script>clean prose.',
+        'price' => '12.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $bookRes->assertCreated();
+    $bookId = $bookRes->json('data.id');
+    $book = Book::findOrFail($bookId);
+
+    expect($book->title)->toBe('alert(1)Clean Title')
+        ->and($book->title)->not->toContain('<script>')
+        ->and($book->description)->not->toContain('<img')
+        ->and($book->description)->not->toContain('<script>');
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$bookId}", [
+        'title' => '<svg/onload=alert(1)>Revised Clean Title',
+        'description' => '<script>fetch("//evil.test")</script>Updated clean description with sufficient length.',
+        'price' => '15.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertOk();
+
+    $publicBookRes = $this->getJson("/api/public/books/{$bookId}")->assertOk();
+    expect($publicBookRes->json('data.title'))->toBe('Revised Clean Title')
+        ->and($publicBookRes->json('data.description'))->not->toContain('<script>');
+
+    // 3. Admin reply strips tags and escapes HTML in email body
+    $admin = createPentestUser(User::ROLE_ADMIN, 'XSS Admin', 'xss-admin');
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    $this->app['auth']->forgetGuards();
+    $replyRes = $this->withToken($adminToken)->postJson("/api/admin/inquiries/{$inquiry->id}/reply", [
+        'reply_message' => '<script>alert(1)</script>Thank you for writing to us today.',
+    ]);
+
+    $replyRes->assertOk();
+    expect($inquiry->fresh()->reply_message)->toBe('alert(1)Thank you for writing to us today.')
+        ->and($inquiry->fresh()->reply_message)->not->toContain('<script>');
+});
+
+test('sqli fuzz payloads and malformed search parameters are safely handled on public books search', function () {
+    $author = createPentestUser(User::ROLE_AUTHOR, 'SQLi Author', 'sqli');
+    $published = createPentestBook($author, [
+        'title' => 'Parameterized Queries Handbook',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+    $draft = createPentestBook($author, [
+        'title' => 'Secret Unpublished Draft',
+        'status' => Book::STATUS_DRAFT,
+    ]);
+
+    $initialBookCount = Book::count();
+
+    $payloads = [
+        "' OR '1'='1",
+        '"; DROP TABLE books;--',
+        "%' UNION SELECT 1,2,3,4,5,6,7,8--",
+        "1' AND SLEEP(5)--",
+        "\\'; EXEC xp_cmdshell('dir');--",
+        '%',
+        '_',
+    ];
+
+    foreach ($payloads as $payload) {
+        PublicCatalogCache::forgetCatalog();
+
+        $res = $this->getJson('/api/public/books?search='.urlencode($payload));
+        $res->assertOk()
+            ->assertJson([
+                'success' => true,
+                'error' => null,
+            ]);
+
+        $ids = collect($res->json('data'))->pluck('id')->all();
+        expect($ids)->not->toContain($draft->id);
+
+        if ($payload !== '%' && $payload !== '_') {
+            expect($ids)->not->toContain($published->id);
+        }
+    }
+
+    // Malformed array query param must not trigger a 500 Array to string conversion
+    PublicCatalogCache::forgetCatalog();
+    $this->getJson('/api/public/books?search[]=foo&per_page[]=bar&page[]=baz')
+        ->assertOk()
+        ->assertJson(['success' => true, 'error' => null]);
+
+    expect(Book::count())->toBe($initialBookCount);
+});
+
+test('spoofed and oversized cover image uploads are rejected without storing files', function () {
+    Storage::fake('local');
+
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Upload Pentester', 'upload-pentest');
+    $token = $author->createToken('test')->plainTextToken;
+
+    $spoofedUploads = [
+        UploadedFile::fake()->createWithContent('shell.jpg', '<?php system($_GET["cmd"]); ?>'),
+        UploadedFile::fake()->createWithContent('text-as-png.png', 'not actually a png image payload'),
+        UploadedFile::fake()->createWithContent('polyglot.jpg', "\xFF\xD8\xFF\xE0\x00\x10JFIF<?php phpinfo(); ?>"),
+        UploadedFile::fake()->image('oversized.png', 100, 100)->size(2049),
+    ];
+
+    foreach ($spoofedUploads as $index => $file) {
+        $this->withToken($token)->post('/api/author/books', [
+            'title' => "Upload Rejection Test {$index}",
+            'description' => 'Valid description to isolate file validation rules.',
+            'price' => '19.99',
+            'cover_image' => $file,
+        ], ['Accept' => 'application/json'])
+            ->assertStatus(422)
+            ->assertJsonStructure(['success', 'data', 'error', 'meta', 'errors' => ['cover_image']])
+            ->assertJson(['success' => false]);
+    }
+
+    expect(Storage::disk('local')->allFiles('covers'))->toBeEmpty();
+});
+
+test('tampered stripe webhook signatures and malformed payloads are rejected with 400', function () {
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Webhook Pentester', 'webhook-pentest');
+    $book = createPentestBook($author);
+    $plan = createPentestPlan();
+
+    $order = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_tamper_'.uniqid('', true),
+    ]);
+
+    $payload = json_encode([
+        'id' => 'evt_tamper_1',
+        'type' => 'payment_intent.succeeded',
+        'data' => [
+            'object' => [
+                'id' => $order->stripe_payment_intent_id,
+                'status' => 'succeeded',
+            ],
+        ],
+    ], JSON_THROW_ON_ERROR);
+
+    // Test against real StripePaymentService HMAC verification
+    config()->set('services.stripe.webhook_secret', 'whsec_pentest_secret_value');
+    $this->app->instance(PaymentGatewayInterface::class, new StripePaymentService);
+
+    // 1. Missing Stripe-Signature header
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+    ], $payload)->assertStatus(400)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    // 2. Invalid HMAC signature
+    $timestamp = time();
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1=".str_repeat('0', 64),
+    ], $payload)->assertStatus(400)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    // 3. Valid HMAC computed for different payload (body tampering)
+    $forgedSignature = hash_hmac('sha256', "{$timestamp}.{\"tampered\":true}", 'whsec_pentest_secret_value');
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$forgedSignature}",
+    ], $payload)->assertStatus(400)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    // 4. Malformed JSON with valid HMAC signature
+    $malformedBody = '{not-valid-json';
+    $malformedSig = hash_hmac('sha256', "{$timestamp}.{$malformedBody}", 'whsec_pentest_secret_value');
+    $this->call('POST', '/api/webhooks/stripe', [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_STRIPE_SIGNATURE' => "t={$timestamp},v1={$malformedSig}",
+    ], $malformedBody)->assertStatus(400)
+        ->assertJson(['success' => false, 'data' => null]);
+
+    expect($order->fresh()->status)->toBe(PromotionOrder::STATUS_PENDING);
+});
+
+test('private bucket draft covers are isolated from guests and other authors and reject traversal paths', function () {
+    Storage::fake('local');
+
+    $owner = createPentestUser(User::ROLE_AUTHOR, 'Cover Owner', 'cov-owner');
+    $otherAuthor = createPentestUser(User::ROLE_AUTHOR, 'Other Author', 'cov-other');
+    $admin = createPentestUser(User::ROLE_ADMIN, 'Admin Viewer', 'cov-admin');
+
+    $draftPath = 'covers/draft-secret-'.uniqid('', true).'.png';
+    Storage::disk('local')->put($draftPath, pentestMinimalPngBytes());
+
+    $draftBook = createPentestBook($owner, [
+        'title' => 'Private Draft Book',
+        'cover_image' => $draftPath,
+        'status' => Book::STATUS_DRAFT,
+    ]);
+
+    // Guest -> 404
+    $this->get("/api/public/covers/{$draftBook->id}")->assertStatus(404);
+    $this->getJson("/api/public/books/{$draftBook->id}")->assertStatus(404);
+
+    // Other author -> 404
+    $otherToken = $otherAuthor->createToken('test')->plainTextToken;
+    $this->app['auth']->forgetGuards();
+    $this->withToken($otherToken)->get("/api/public/covers/{$draftBook->id}")->assertStatus(404);
+
+    // Owner -> 200 with private no-store headers
+    $ownerToken = $owner->createToken('test')->plainTextToken;
+    $this->app['auth']->forgetGuards();
+    $this->withToken($ownerToken)->get("/api/public/covers/{$draftBook->id}")
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    // Admin -> 200
+    $adminToken = $admin->createToken('test')->plainTextToken;
+    $this->app['auth']->forgetGuards();
+    $this->withToken($adminToken)->get("/api/public/covers/{$draftBook->id}")
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    // Path traversal attempts in stored cover_image -> 404
+    $traversalPaths = [
+        '../.env',
+        'covers/../../.env',
+        'covers/..\\secret.png',
+        '/etc/passwd',
+        "covers/test\0.png",
+    ];
+
+    foreach ($traversalPaths as $badPath) {
+        $traversalBook = createPentestBook($owner, [
+            'cover_image' => $badPath,
+            'status' => Book::STATUS_PUBLISHED,
+        ]);
+
+        $this->get("/api/public/covers/{$traversalBook->id}")->assertStatus(404);
+    }
+});
