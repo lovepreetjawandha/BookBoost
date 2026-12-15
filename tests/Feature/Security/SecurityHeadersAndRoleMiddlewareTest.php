@@ -382,3 +382,17 @@ test('api exception responses never expose framework, model, or route internals'
             'meta' => null,
         ]);
 });
+
+test('reverse proxy https headers generate https asset urls without mixed content', function () {
+    $response = $this->withHeaders([
+        'X-Forwarded-Proto' => 'https',
+        'X-Forwarded-Host' => 'proxy-preview.trycloudflare.com',
+        'X-Forwarded-Port' => '443',
+    ])->get('/');
+
+    $response->assertOk();
+    $html = $response->getContent();
+
+    expect($html)->toContain('https://proxy-preview.trycloudflare.com/build/assets/')
+        ->and($html)->not->toContain('http://proxy-preview.trycloudflare.com/build/assets/');
+});
