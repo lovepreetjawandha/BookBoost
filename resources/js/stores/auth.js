@@ -1,16 +1,15 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import api, { clearStoredToken, getStoredToken, setStoredToken } from '../services/api';
+import api, { ensureCsrfCookie } from '../services/api';
 
 export const useAuthStore = defineStore('auth', () => {
     const user = ref(null);
-    const token = ref(getStoredToken());
     const initialized = ref(false);
     const loading = ref(false);
 
     let hydratePromise = null;
 
-    const isAuthenticated = computed(() => Boolean(token.value && user.value));
+    const isAuthenticated = computed(() => Boolean(user.value));
     const role = computed(() => user.value?.role ?? null);
     const isAuthor = computed(() => role.value === 'author');
     const isAdmin = computed(() => role.value === 'admin');
@@ -26,17 +25,13 @@ export const useAuthStore = defineStore('auth', () => {
         return { name: 'home' };
     });
 
-    function setSession(userData, tokenValue) {
-        user.value = userData;
-        token.value = tokenValue;
-        setStoredToken(tokenValue);
+    function setSession(userData) {
+        user.value = userData ?? null;
         initialized.value = true;
     }
 
     function clearSession() {
         user.value = null;
-        token.value = null;
-        clearStoredToken();
         initialized.value = true;
     }
 
@@ -49,19 +44,10 @@ export const useAuthStore = defineStore('auth', () => {
             return hydratePromise;
         }
 
-        const stored = getStoredToken();
-        if (!stored) {
-            token.value = null;
-            user.value = null;
-            initialized.value = true;
-            return null;
-        }
-
-        token.value = stored;
         loading.value = true;
 
         hydratePromise = api
-            .get('/auth/me')
+            .get('/auth/me', { skipUnauthorizedHandler: true })
             .then((response) => {
                 user.value = response.data?.data?.user ?? null;
                 initialized.value = true;
@@ -89,9 +75,10 @@ export const useAuthStore = defineStore('auth', () => {
         loading.value = true;
 
         try {
+            await ensureCsrfCookie();
             const response = await api.post('/auth/login', credentials);
             const payload = response.data?.data;
-            setSession(payload.user, payload.token);
+            setSession(payload.user);
             return payload.user;
         } finally {
             loading.value = false;
@@ -102,9 +89,10 @@ export const useAuthStore = defineStore('auth', () => {
         loading.value = true;
 
         try {
+            await ensureCsrfCookie();
             const response = await api.post('/auth/register', payload);
             const data = response.data?.data;
-            setSession(data.user, data.token);
+            setSession(data.user);
             return data.user;
         } finally {
             loading.value = false;
@@ -115,8 +103,8 @@ export const useAuthStore = defineStore('auth', () => {
         loading.value = true;
 
         try {
-            if (token.value) {
-                await api.post('/auth/logout');
+            if (user.value) {
+                await api.post('/auth/logout', {}, { skipUnauthorizedHandler: true });
             }
         } catch {
             // Revocation failures should still clear local client session state.
@@ -128,7 +116,6 @@ export const useAuthStore = defineStore('auth', () => {
 
     return {
         user,
-        token,
         initialized,
         loading,
         isAuthenticated,

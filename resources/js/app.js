@@ -16,7 +16,7 @@ app.use(router);
 registerUnauthorizedHandler(() => {
     const authStore = useAuthStore(pinia);
     const toastStore = useToastStore(pinia);
-    const hadSession = authStore.isAuthenticated || Boolean(authStore.token);
+    const hadSession = authStore.isAuthenticated;
 
     authStore.clearSession();
 

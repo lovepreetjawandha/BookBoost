@@ -10,16 +10,18 @@ use App\Models\User;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 use Laravel\Sanctum\PersonalAccessToken;
 
 /**
- * Handles Sanctum token-based authentication endpoints.
+ * Handles dual-mode Sanctum authentication (first-party SPA sessions and bearer tokens).
  */
 class AuthController extends Controller
 {
     /**
-     * Register a new author account and issue a Sanctum personal access token.
+     * Register a new author account and establish a session or Sanctum access token.
      */
     public function register(RegisterRequest $request): JsonResponse
     {
@@ -33,16 +35,15 @@ class AuthController extends Controller
         $user->role = User::ROLE_AUTHOR;
         $user->save();
 
-        $token = $user->createToken('spa-auth')->plainTextToken;
-
-        return ApiResponse::successResponse([
-            'user' => UserResource::make($user),
-            'token' => $token,
-        ], null, 201);
+        return ApiResponse::successResponse(
+            $this->issueAuthPayload($request, $user),
+            null,
+            201
+        );
     }
 
     /**
-     * Authenticate a user with email and password and issue a fresh Sanctum token.
+     * Authenticate a user with email and password and establish a session or Sanctum token.
      */
     public function login(LoginRequest $request): JsonResponse
     {
@@ -54,16 +55,13 @@ class AuthController extends Controller
             return ApiResponse::errorResponse('Invalid credentials.', 401);
         }
 
-        $token = $user->createToken('spa-auth')->plainTextToken;
-
-        return ApiResponse::successResponse([
-            'user' => UserResource::make($user),
-            'token' => $token,
-        ]);
+        return ApiResponse::successResponse(
+            $this->issueAuthPayload($request, $user)
+        );
     }
 
     /**
-     * Revoke the current Sanctum personal access token.
+     * Invalidate the stateful SPA session and/or revoke the current Sanctum access token.
      */
     public function logout(Request $request): JsonResponse
     {
@@ -71,6 +69,12 @@ class AuthController extends Controller
 
         if ($token instanceof PersonalAccessToken) {
             $token->delete();
+        }
+
+        if ($request->hasSession()) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
         }
 
         return ApiResponse::successResponse([
@@ -86,5 +90,28 @@ class AuthController extends Controller
         return ApiResponse::successResponse([
             'user' => UserResource::make($request->user()),
         ]);
+    }
+
+    /**
+     * Establish a stateful web session for first-party SPA callers or issue a Sanctum bearer token.
+     *
+     * @return array{user: UserResource, token: string|null}
+     */
+    private function issueAuthPayload(Request $request, User $user): array
+    {
+        if (EnsureFrontendRequestsAreStateful::fromFrontend($request) && $request->hasSession()) {
+            Auth::guard('web')->login($user);
+            $request->session()->regenerate();
+
+            return [
+                'user' => UserResource::make($user),
+                'token' => null,
+            ];
+        }
+
+        return [
+            'user' => UserResource::make($user),
+            'token' => $user->createToken('spa-auth')->plainTextToken,
+        ];
     }
 }
