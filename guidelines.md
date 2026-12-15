@@ -8,7 +8,8 @@ These guidelines define the coding, database, testing, security, UI, and documen
 
 - **Thin Controllers:** Route HTTP validation to `FormRequest` classes, business workflows to single-purpose `Action` or `Service` classes, authorization checks to `Policy` classes, and output formatting to `JsonResource` classes.
 - **Clear Naming:** Use descriptive, self-documenting names for variables, methods, Actions, Pinia stores, and Vue components. Avoid cryptic abbreviations and magic numbers.
-- **DRY Shared Logic:** Centralize repeated backend rules in Actions/Services (`PublicCatalogCache`, `StoreCoverImageAction`, `CreatePromotionOrderAction`, `ConfirmPromotionOrderAction`, `HandleStripeWebhookAction`, `ReplyToInquiryAction`) and shared frontend logic in Pinia stores, `useValidation`, and reusable UI components.
+- **DRY Shared Logic:** Centralize repeated backend rules in Actions/Services (`PublicCatalogCache`, `StoreCoverImageAction`, `CreatePromotionOrderAction`, `MarkPromotionOrderPaidAction`, `ConfirmPromotionOrderAction`, `HandleStripeWebhookAction`, `ReplyToInquiryAction`, `SendPromotionConfirmedEmailJob`) and shared frontend logic in Pinia stores, `useValidation`, and reusable UI components.
+- **Config-Cache Cleanliness:** Keep all tunable rate limits and cover offload settings in `config/bookboost.php` and never call `env()` outside `config/*.php`.
 - **Validation Parity & API Envelopes:** Mirror validation rules clearly on both the Vue frontend and Laravel `FormRequest` layer, returning uniform `{ success, data, meta, error }` JSON responses via `App\Support\ApiResponse`.
 - **Dynamic Database-Driven Features:** Keep promotion plans, featured status (`promotion_date <= today < promotion_ends_at`), search, pagination, and dashboard summaries fully database-driven.
 
@@ -19,7 +20,7 @@ These guidelines define the coding, database, testing, security, UI, and documen
 - **No Destructive Test/Migration Helpers:**
   - Never use `RefreshDatabase` or `DatabaseTruncation` in PHPUnit/Pest tests.
   - Never run `migrate:refresh`, `migrate:reset`, or `migrate:rollback` without explicit user permission.
-- **Non-Destructive Test Isolation:** Run all Pest tests against `bookboost_test` using `DatabaseTransactions` so tests stay fast, repeatable, and harmless to seeded development data.
+- **Non-Destructive Test Isolation:** Run all Pest tests against `bookboost_test` using `DatabaseTransactions` and isolated Redis DBs (`REDIS_DB=1`, `REDIS_CACHE_DB=2`, `REDIS_PREFIX=bookboost_test_`) so tests stay fast, repeatable, and harmless to seeded development data and dev Redis sessions.
 - **TDD Workflow:** Write failing tests first (`RED`), implement minimal code to pass (`GREEN`), and refine (`IMPROVE`). Cover unit rules, feature flows, edge cases, role/IDOR access control, rate limiting, and Stripe webhook signature verification.
 - **Query & Transaction Discipline:**
   - Use explicit eager loading (`with(...)` and `withCount(...)`) to eliminate N+1 queries.
@@ -32,8 +33,8 @@ These guidelines define the coding, database, testing, security, UI, and documen
 
 - **Environment Secrets Only:** Store `BREVO_API_KEY`, `STRIPE_KEY`, `STRIPE_SECRET`, and `STRIPE_WEBHOOK_SECRET` strictly in `.env` (gitignored). Never commit `.env`, `.env.testing`, `Project.md`, or `docs/` to Git.
 - **Authorization & Anti-IDOR:** Enforce `$this->authorize(...)` via Policies and `EnsureUserHasRole` middleware on every protected endpoint. Never allow mass assignment of `User::$role`.
-- **Upload & Response Safety:** Validate cover uploads by MIME type (`image/jpeg`, `image/png`, `image/webp`) and file size (`<= 2MB`), store them on the private `local` disk, and stream them through `CoverController` with `X-Content-Type-Options: nosniff` and draft access protection.
-- **Abuse & Audit Controls:** Keep rate limiting active (`auth`, `public-forms`, `checkout`), apply `SecurityHeadersMiddleware`, verify Stripe webhook signatures, and log admin inquiry replies to `admin_action_logs`.
+- **Dual-Mode Auth & Upload Safety:** Browser SPA sessions rely on HTTP-only `SameSite=lax` Sanctum cookies + CSRF protection (zero `localStorage` tokens), while stateless API clients use 1440-minute expiring Bearer tokens. Validate cover uploads by MIME type (`image/jpeg`, `image/png`, `image/webp`) and file size (`<= 2MB`), store them on the private `local` disk, and serve them through `CoverController` with `X-Content-Type-Options: nosniff`, draft access protection, `ETag`/`304`, and `COVER_SERVE_DRIVER` offloading (`php` | `x-accel` | `x-sendfile`).
+- **Abuse, Queue & Audit Controls:** Keep NAT-safe dual-bucket rate limiting active (`auth`, `public-forms`, `checkout`), apply `SecurityHeadersMiddleware`, verify Stripe webhook signatures, dispatch promotion receipt emails asynchronously (`SendPromotionConfirmedEmailJob` via `afterCommit()`), keep admin inquiry replies synchronous (`502` on Brevo failure), and log admin inquiry replies to `admin_action_logs`.
 
 ---
 
