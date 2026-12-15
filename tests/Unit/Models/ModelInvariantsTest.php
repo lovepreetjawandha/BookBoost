@@ -283,3 +283,118 @@ test('database seeder is idempotent and seeds expected accounts, plans, PNG cove
     expect($activeOrders)->toHaveCount(2)
         ->and(Book::published()->withActivePromotion($today)->count())->toBe(2);
 });
+
+test('books, promotion_orders, and contact_inquiries auto-generate unique 24-char public_tokens and bind routes to public_token', function () {
+    $today = CarbonImmutable::today();
+    $author = createUserWithRole('author', 'token-author');
+
+    $plan = PromotionPlan::create([
+        'name' => 'Token Test Plan',
+        'slug' => 'token-test-plan-'.uniqid('', true),
+        'price' => '29.00',
+        'description' => 'Token test plan description.',
+        'duration_days' => 3,
+        'active' => true,
+    ]);
+
+    $book1 = Book::create([
+        'user_id' => $author->id,
+        'title' => 'Token Book One',
+        'description' => 'First book for public_token test.',
+        'price' => '11.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $book2 = Book::create([
+        'user_id' => $author->id,
+        'title' => 'Token Book Two',
+        'description' => 'Second book for public_token test.',
+        'price' => '12.99',
+        'status' => Book::STATUS_DRAFT,
+    ]);
+
+    $order1 = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book1->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today,
+        'promotion_ends_at' => $today->addDays(3),
+        'amount' => '29.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_token_1_'.uniqid('', true),
+    ]);
+
+    $order2 = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book2->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today->addDays(4),
+        'promotion_ends_at' => $today->addDays(7),
+        'amount' => '29.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_token_2_'.uniqid('', true),
+    ]);
+
+    $inquiry1 = ContactInquiry::create([
+        'name' => 'First Reader',
+        'email' => 'reader1@example.com',
+        'message' => 'First inquiry message.',
+    ]);
+
+    $inquiry2 = ContactInquiry::create([
+        'name' => 'Second Reader',
+        'email' => 'reader2@example.com',
+        'message' => 'Second inquiry message.',
+    ]);
+
+    foreach ([$book1, $book2, $order1, $order2, $inquiry1, $inquiry2] as $model) {
+        expect($model->public_token)->toMatch('/^[A-Za-z0-9]{24}$/')
+            ->and($model->getRouteKeyName())->toBe('public_token');
+    }
+
+    expect($book1->public_token)->not->toBe($book2->public_token)
+        ->and($order1->public_token)->not->toBe($order2->public_token)
+        ->and($inquiry1->public_token)->not->toBe($inquiry2->public_token);
+
+    $spoofedBook = new Book([
+        'user_id' => $author->id,
+        'title' => 'Spoofed Book',
+        'description' => 'Testing mass assignment guard.',
+        'price' => '9.99',
+        'status' => Book::STATUS_DRAFT,
+        'public_token' => 'spoofed-token',
+    ]);
+
+    $spoofedOrder = new PromotionOrder([
+        'user_id' => $author->id,
+        'book_id' => $book1->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today,
+        'promotion_ends_at' => $today->addDays(3),
+        'amount' => '29.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'public_token' => 'spoofed-token',
+    ]);
+
+    $spoofedInquiry = new ContactInquiry([
+        'name' => 'Spoofer',
+        'email' => 'spoof@example.com',
+        'message' => 'Trying to spoof token.',
+        'public_token' => 'spoofed-token',
+    ]);
+
+    expect($spoofedBook->public_token)->toBeNull()
+        ->and($spoofedOrder->public_token)->toBeNull()
+        ->and($spoofedInquiry->public_token)->toBeNull();
+
+    $spoofedInquiry->save();
+    expect($spoofedInquiry->public_token)->toMatch('/^[A-Za-z0-9]{24}$/')
+        ->and($spoofedInquiry->public_token)->not->toBe('spoofed-token');
+
+    foreach (['books', 'promotion_orders', 'contact_inquiries'] as $table) {
+        $hasUniquePublicTokenIndex = collect(Schema::getIndexes($table))
+            ->contains(fn (array $index): bool => $index['columns'] === ['public_token'] && ($index['unique'] ?? false) === true);
+
+        expect($hasUniquePublicTokenIndex)->toBeTrue();
+    }
+});
