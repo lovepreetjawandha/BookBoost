@@ -201,7 +201,7 @@ test('usePromotionsStore sends book_token on checkout and uses order public_toke
                 {
                     order: { public_token: SAMPLE_ORDER_TOKEN, status: 'pending' },
                     client_secret: 'pi_test_secret',
-                    publishable_key: 'pk_test_123',
+                    publishable_key: 'pk_fake_123',
                 },
                 201,
             );
