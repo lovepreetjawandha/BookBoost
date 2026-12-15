@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -40,7 +41,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return ApiResponse::errorResponse($e->getMessage() ?: 'Unauthenticated.', 401);
+            return ApiResponse::errorResponse('Please sign in to continue.', 401);
         });
 
         $exceptions->render(function (ValidationException $e, Request $request) use ($shouldRenderApiJson) {
@@ -48,7 +49,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return ApiResponse::errorResponse($e->getMessage(), 422, $e->errors());
+            return ApiResponse::errorResponse($e->getMessage() ?: 'Please check the highlighted fields.', 422, $e->errors());
         });
 
         $exceptions->render(function (AccessDeniedHttpException $e, Request $request) use ($shouldRenderApiJson) {
@@ -56,7 +57,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return ApiResponse::errorResponse($e->getMessage() ?: 'Forbidden.', 403);
+            $message = trim($e->getMessage());
+            $safeMessage = ($message === '' || $message === 'This action is unauthorized.')
+                ? 'You do not have permission to perform this action.'
+                : $message;
+
+            return ApiResponse::errorResponse($safeMessage, 403);
         });
 
         $exceptions->render(function (NotFoundHttpException $e, Request $request) use ($shouldRenderApiJson) {
@@ -64,7 +70,16 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return ApiResponse::errorResponse($e->getMessage() ?: 'Resource not found.', 404);
+            return ApiResponse::errorResponse('Resource not found.', 404);
+        });
+
+        $exceptions->render(function (MethodNotAllowedHttpException $e, Request $request) use ($shouldRenderApiJson) {
+            if (! $shouldRenderApiJson($request)) {
+                return null;
+            }
+
+            return ApiResponse::errorResponse('Method not allowed.', 405)
+                ->withHeaders($e->getHeaders());
         });
 
         $exceptions->render(function (ThrottleRequestsException $e, Request $request) use ($shouldRenderApiJson) {
@@ -72,7 +87,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return ApiResponse::errorResponse($e->getMessage() ?: 'Too Many Attempts.', 429)
+            return ApiResponse::errorResponse('Too many requests. Please slow down and try again shortly.', 429)
                 ->withHeaders($e->getHeaders());
         });
 
@@ -81,7 +96,14 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return ApiResponse::errorResponse($e->getMessage() ?: 'Request failed.', $e->getStatusCode())
+            $status = $e->getStatusCode();
+            $safeMessage = match (true) {
+                $status === 419 => 'Your security session expired. Please refresh the page and try again.',
+                $status >= 500 => 'Service is temporarily unavailable. Please try again shortly.',
+                default => trim($e->getMessage()) !== '' ? $e->getMessage() : 'Request failed.',
+            };
+
+            return ApiResponse::errorResponse($safeMessage, $status)
                 ->withHeaders($e->getHeaders());
         });
 

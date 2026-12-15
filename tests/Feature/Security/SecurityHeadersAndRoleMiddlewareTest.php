@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Book;
 use App\Models\User;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -310,4 +311,74 @@ test('unexpected throwable on api route renders 500 json envelope and unused api
     } finally {
         config()->set('app.debug', $originalDebug);
     }
+});
+
+test('api exception responses never expose framework, model, or route internals', function () {
+    $owner = createSecurityTestUser(User::ROLE_AUTHOR);
+    $otherAuthor = createSecurityTestUser(User::ROLE_AUTHOR);
+    $book = Book::create([
+        'user_id' => $owner->id,
+        'title' => 'Private Draft Book',
+        'description' => 'Book used to verify sanitized exception responses.',
+        'price' => '12.00',
+        'status' => Book::STATUS_DRAFT,
+    ]);
+
+    // 1. Missing model ID (404) must not expose App\Models\Book or "No query results"
+    $missingBook = $this->getJson('/api/public/books/999999999');
+    $missingBook->assertStatus(404)
+        ->assertExactJson([
+            'success' => false,
+            'data' => null,
+            'error' => 'Resource not found.',
+            'meta' => null,
+        ]);
+
+    // 2. Non-existent route (404) must not expose Laravel route message
+    $missingRoute = $this->getJson('/api/nonexistent-endpoint-check');
+    $missingRoute->assertStatus(404)
+        ->assertExactJson([
+            'success' => false,
+            'data' => null,
+            'error' => 'Resource not found.',
+            'meta' => null,
+        ]);
+
+    // 3. Method not allowed (405) must not expose route path or Supported methods
+    $wrongMethod = $this->postJson("/api/public/books/{$book->id}");
+    $wrongMethod->assertStatus(405)
+        ->assertExactJson([
+            'success' => false,
+            'data' => null,
+            'error' => 'Method not allowed.',
+            'meta' => null,
+        ]);
+
+    // 4. Cross-author policy denial (403) returns friendly permission message
+    Sanctum::actingAs($otherAuthor);
+    $forbidden = $this->getJson("/api/author/books/{$book->id}");
+    $forbidden->assertStatus(403)
+        ->assertExactJson([
+            'success' => false,
+            'data' => null,
+            'error' => 'You do not have permission to perform this action.',
+            'meta' => null,
+        ]);
+
+    // 5. Rate limit (429) returns friendly message instead of "Too Many Attempts."
+    Route::middleware(['api', 'throttle:checkout'])->post('/api/_test/rate-friendly-429', fn () => ApiResponse::successResponse(['ok' => true]));
+    for ($i = 0; $i < 15; $i++) {
+        $this->withServerVariables(['REMOTE_ADDR' => '10.205.1.10'])
+            ->postJson('/api/_test/rate-friendly-429')
+            ->assertOk();
+    }
+    $this->withServerVariables(['REMOTE_ADDR' => '10.205.1.10'])
+        ->postJson('/api/_test/rate-friendly-429')
+        ->assertStatus(429)
+        ->assertExactJson([
+            'success' => false,
+            'data' => null,
+            'error' => 'Too many requests. Please slow down and try again shortly.',
+            'meta' => null,
+        ]);
 });

@@ -377,8 +377,10 @@ async function handleConfirmPayment() {
         paidOrderIdAwaitingConfirm.value = orderId;
         await confirmOrderWithServer(orderId);
     } catch (error) {
-        paymentError.value =
-            error?.message || 'A network error interrupted payment confirmation. Please try again.';
+        paymentError.value = extractApiError(
+            error,
+            'A network error interrupted payment confirmation. Please try again.',
+        );
     } finally {
         paymentSubmitting.value = false;
     }
