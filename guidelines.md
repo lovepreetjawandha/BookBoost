@@ -1,55 +1,60 @@
 # BookBoost Engineering & Design Guidelines
 
-These guidelines define the coding, database, testing, security, UI, and documentation standards for **BookBoost**.
+These guidelines define the coding, database, performance, security, UI responsiveness, and verification standards for **BookBoost**.
 
 ---
 
 ## 1. Architecture & Clean Code (Laravel 13 + Vue 3)
 
 - **Thin Controllers:** Route HTTP validation to `FormRequest` classes, business workflows to single-purpose `Action` or `Service` classes, authorization checks to `Policy` classes, and output formatting to `JsonResource` classes.
-- **Clear Naming:** Use descriptive, self-documenting names for variables, methods, Actions, Pinia stores, and Vue components. Avoid cryptic abbreviations and magic numbers.
-- **DRY Shared Logic:** Centralize repeated backend rules in Actions/Services (`PublicCatalogCache`, `StoreCoverImageAction`, `CreatePromotionOrderAction`, `MarkPromotionOrderPaidAction`, `ConfirmPromotionOrderAction`, `HandleStripeWebhookAction`, `ReplyToInquiryAction`, `SendPromotionConfirmedEmailJob`) and shared frontend logic in Pinia stores, `useValidation`, and reusable UI components.
-- **Config-Cache Cleanliness:** Keep all tunable rate limits and cover offload settings in `config/bookboost.php` and never call `env()` outside `config/*.php`.
-- **Validation Parity & API Envelopes:** Mirror validation rules clearly on both the Vue frontend and Laravel `FormRequest` layer, returning uniform `{ success, data, meta, error }` JSON responses via `App\Support\ApiResponse`.
-- **Dynamic Database-Driven Features:** Keep promotion plans, featured status (`promotion_date <= today < promotion_ends_at`), search, pagination, and dashboard summaries fully database-driven.
+- **Clear Naming & Bounded Complexity:** Keep functions small and readable; avoid N+1 loops, raw `env()` calls outside `config/*.php`, and duplicated logic.
+- **DRY Shared Backend Workflows:** Centralize shared logic in dedicated Actions and Services:
+  - Catalog & Covers: `PublicCatalogCache`, `StoreCoverImageAction`
+  - Promotions & Eligibility: `PromotionEligibilityService`, `PromotionEditLock`, `CreatePromotionOrderAction`, `MarkPromotionOrderPaidAction`, `ConfirmPromotionOrderAction`, `HandleStripeWebhookAction`
+  - Inquiries & Notifications: `ReplyToInquiryAction`, `SendPromotionConfirmedEmailJob`, `SendAdminCampaignSummaryNotificationJob`
+  - Bulk Campaigns & BI Analytics: `DailyPromotionTemplateRenderer`, `DispatchDailyPromotionalCampaignAction`, `DispatchesCampaignBatch`, `RetryFailedCampaignDeliveriesAction`, `SendCampaignDeliveryJob`, `FinalizeDailyCampaignJob`, `CampaignAnalyticsService`, `CsvSanitizer`, `BrevoMailerService`
+- **Config-Cache Cleanliness:** Keep rate limits, cover offload config, `promotions.pending_checkout_ttl_minutes`, `campaigns.*`, and `services.brevo.webhook_secret` cleanly under `config/*.php`.
+- **Uniform API Envelopes & Validation Parity:** Mirror validation rules on both the Vue frontend and Laravel `FormRequest` layer, returning `{ success, data, meta, error }` via `App\Support\ApiResponse`.
 
 ---
 
-## 2. Database & Testing Discipline
+## 2. Database, Queues & Performance Discipline
 
-- **No Destructive Test/Migration Helpers:**
-  - Never use `RefreshDatabase` or `DatabaseTruncation` in PHPUnit/Pest tests.
-  - Never run `migrate:refresh`, `migrate:reset`, or `migrate:rollback` without explicit user permission.
-- **Non-Destructive Test Isolation:** Run all Pest tests against `bookboost_test` using `DatabaseTransactions` and isolated Redis DBs (`REDIS_DB=1`, `REDIS_CACHE_DB=2`, `REDIS_PREFIX=bookboost_test_`) so tests stay fast, repeatable, and harmless to seeded development data and dev Redis sessions.
-- **TDD Workflow:** Write failing tests first (`RED`), implement minimal code to pass (`GREEN`), and refine (`IMPROVE`). Cover unit rules, feature flows, edge cases, role/IDOR access control, rate limiting, and Stripe webhook signature verification.
-- **Query & Transaction Discipline:**
-  - Use explicit eager loading (`with(...)` and `withCount(...)`) to eliminate N+1 queries.
-  - Keep composite indexes aligned with real query filters (`promotion_orders_status_dates_idx`, `promotion_orders_book_status_end_idx`).
-  - Wrap multi-step state changes in `DB::transaction(...)` with `lockForUpdate()` for concurrent safety.
+- **Non-Destructive Test Isolation:** Never use `RefreshDatabase`, `DatabaseTruncation`, or destructive migration resets. Use `Illuminate\Foundation\Testing\DatabaseTransactions` against `bookboost_test` with isolated Memurai Redis (`REDIS_DB=1`, `REDIS_CACHE_DB=2`, `REDIS_PREFIX=bookboost_test_`). Clean up temporary Redis test keys in `try ... finally`.
+- **TDD & Full-Stack Verification:** Write failing tests first (`RED`), implement minimal code to pass (`GREEN`), and refine (`IMPROVE`). Cover unit invariants, feature workflows, concurrency/atomic claim locks, 5,000-subscriber stress benchmarks, open-redirect/CSV-injection/RBAC security vectors, frontend `.mjs` contracts, and live Chromium responsiveness.
+- **O(1) Streaming & Bounded Aggregation:**
+  - Stream large datasets using `chunkById()` + `insertOrIgnore()` (`O(1)` memory) instead of `->get()` / `->all()`.
+  - Keep analytical endpoints (`CampaignAnalyticsService`) within bounded aggregate SQL queries (`<= 12` queries) and stream large downloads (`exportDeliveries`) via `streamDownload` + `chunkById(500)`.
+  - Maintain composite indexes (`promotion_orders_status_dates_idx`, `promotion_orders_book_status_end_idx`, `subscribers_status_id_idx`, `campaign_deliveries_unique`, `campaign_deliveries_status_idx`, `campaign_deliveries_engagement_idx`).
+- **Queue Isolation & Resilience:** Run campaign bulk delivery jobs on the `campaigns` Redis queue with `retryUntil()`, atomic `WHERE status = 'pending'` SQL claims, `Redis::throttle('brevo-campaign')`, and `failed()` orphan cleanup, keeping `default` queue responsive for checkout receipts and admin alerts.
 
 ---
 
-## 3. Security & Secrets Hygiene
+## 3. Security, Webhooks & Privacy Hygiene
 
-- **Environment Secrets Only:** Store `BREVO_API_KEY`, `STRIPE_KEY`, `STRIPE_SECRET`, and `STRIPE_WEBHOOK_SECRET` strictly in `.env` (gitignored). Never commit `.env`, `.env.testing`, `Project.md`, or `docs/` to Git.
-- **Authorization & Anti-IDOR:** Enforce `$this->authorize(...)` via Policies and `EnsureUserHasRole` middleware on every protected endpoint. Never allow mass assignment of `User::$role` or `HasPublicToken::$public_token`, keep strict `public_token` route binding on `Book`, `PromotionOrder`, and `ContactInquiry`, and use `book_token` on checkout so no URL exposes sequential numeric IDs.
-- **Dual-Mode Auth & Upload Safety:** Browser SPA sessions rely on HTTP-only `SameSite=lax` Sanctum cookies + CSRF protection (zero `localStorage` tokens), while stateless API clients use 1440-minute expiring Bearer tokens. Validate cover uploads by MIME type (`image/jpeg`, `image/png`, `image/webp`) and file size (`<= 2MB`), store them on the private `local` disk, and serve them through `CoverController` with `X-Content-Type-Options: nosniff`, draft access protection, `ETag`/`304`, and `COVER_SERVE_DRIVER` offloading (`php` | `x-accel` | `x-sendfile`).
-- **Abuse, Queue & Audit Controls:** Keep NAT-safe dual-bucket rate limiting active (`auth`, `public-forms`, `checkout`), apply `SecurityHeadersMiddleware`, verify Stripe webhook signatures, dispatch promotion receipt emails asynchronously (`SendPromotionConfirmedEmailJob` via `afterCommit()`), keep admin inquiry replies synchronous (`502` on Brevo failure), and log admin inquiry replies to `admin_action_logs`.
-
----
-
-## 4. Frontend Craft (Vue 3 + Tailwind CSS)
-
-- **Composition API & Routing:** Use Vue 3 `<script setup>`, Pinia stores, and lazy-loaded Vue Router views with `beforeEach` role guards.
-- **Editorial UI Standards:**
-  - Maintain a consistent 4px spacing scale, clean `#FFFFFF` / `#F8FAFC` paper surfaces, `#0F172A` ink, and `#3B499B` primary accent.
-  - Use `tabular-nums` for prices, durations, and dates; use Lucide line icons (`lucide-vue-next`) instead of emojis.
-  - Provide clear inline field errors, empty states, loading indicators, and accessible focus/contrast states.
-- **Browser Optimization:** Lazy-load route chunks so public visitors do not download dashboard code, and debounce live catalog search inputs (300 ms).
+- **Secrets & Untracked Files:** Keep all API keys and webhook secrets strictly in `.env` (gitignored). Never track `.env`, `.env.testing`, `Project.md`, `CLAUDE.md`, `docs/`, or `.superpowers/`.
+- **Strict Authorization, Ownership & Opaque Tokens:** Enforce `auth:sanctum`, `role:author` / `role:admin`, and Policies. Never make `User::$role`, `NewsletterSubscriber::$status`, `NewsletterSubscriber::$unsubscribe_token`, or `HasPublicToken::$public_token` mass-assignable, and never allow numeric IDs in URLs (`404`).
+- **Open Redirect, CSV Formula & XSS Defenses:**
+  - Restrict click redirects strictly to internal BookBoost allowlisted paths (`/books`, `/books/{24-char-token}`, `/contact`).
+  - Sanitize CSV formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) via `CsvSanitizer`.
+  - Escape all email template variables (`{{ ... }}`) via Blade.
+- **Signed/Verified Webhooks & Bounce Protection:** Verify Stripe signatures (`StripePaymentService`) and Brevo webhook tokens (`hash_equals()` failing closed when unconfigured). Transition hard bounces/spam to `status = 'bounced'` and preserve bounced exclusion on public newsletter sign-up, while leaving valid subscribers eligible on `soft_bounce` or `401/403/404` config errors.
+- **Rate Limits, Headers & Private Uploads:** Keep dual-bucket NAT-safe rate limiting (`auth`, `public-forms`, `checkout`), `SecurityHeadersMiddleware`, and `CoverController` `ETag`/`304`/`X-Content-Type-Options: nosniff` streaming active.
 
 ---
 
-## 5. Documentation & Submission Standards
+## 4. Frontend Craft & Cross-Viewport Responsiveness (Vue 3 + Tailwind CSS)
 
-- **Tracked Markdown Files:** Only `README.md`, `agents.md`, and `guidelines.md` may be tracked in Git at the repository root.
-- **Plain-Language `README.md`:** Explain BookBoost's public, author, and admin workflows, end-to-end architecture, performance optimizations, local setup steps, and seeded test credentials in clear, everyday human language.
+- **Composition API & Lazy Routing:** Use `<script setup>`, Pinia stores, and lazy-loaded route chunks with `router.beforeEach` role guards and `router.afterEach` campaign `bb_dt` `sessionStorage` capture.
+- **Quiet Editorial Aesthetic (Zero AI Slop):** Keep `#FFFFFF` / `#F8FAFC` paper surfaces, `#0F172A` ink, `#3B499B` primary accent, `#059669`/amber/rose semantic status pills, `tabular-nums`, and `lucide-vue-next` line icons (zero purple gradients or emoji chrome).
+- **Multi-Viewport Layout Rules (`375px` Mobile, `768px` Tablet, `1440px` Desktop):**
+  - Keep `AppNavbar` single-line at `lg:flex` with a collapsible drawer below `lg` (`lg:hidden`).
+  - Pair `hidden lg:block` (`overflow-x-auto`) desktop tables with `lg:hidden` stacked mobile/tablet cards on every list view (`AuthorBooksView`, `AuthorPromotionsView`, `AdminAuthorsView`, `AdminGenresView`, `AdminOrdersView`, `AdminSubscribersView`, `AdminCampaignsView`).
+  - Wrap `Chart.js` (`vue-chartjs`) cards with `min-w-0`, pad/center empty chart boxes (`px-4 text-center`), keep wide flow pipelines inside internal `overflow-x-auto` containers (`CampaignDeliveryFlowChart.vue`), and constrain all modals with `max-h-[90vh] overflow-y-auto`.
+
+---
+
+## 5. Documentation & Command Verification
+
+- **Tracked Root Markdown:** Track only `README.md`, `agents.md`, and `guidelines.md` in Git.
+- **Command & Fact Accuracy:** Verify every migration, CLI command (`campaigns:send-daily`, `queue:work`, `schedule:list`), Pest/Node test count, benchmark figure, and production build command directly against the live workspace before committing or pushing.
