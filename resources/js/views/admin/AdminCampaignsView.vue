@@ -258,7 +258,8 @@ async function loadCampaignList(page = campaignPage.value) {
             list.length > 0 &&
             !filters.campaign_token
         ) {
-            // Keep current selection if user picked from slicer; otherwise keep drill-down synced.
+            selectedCampaignToken.value = list[0].public_token;
+            await loadDeliveries(selectedCampaignToken.value, 1);
         }
     } catch (error) {
         loadError.value = extractApiError(error, 'Unable to load campaign runs right now.');
