@@ -8,7 +8,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Author\StoreBookRequest;
 use App\Http\Requests\Author\UpdateBookRequest;
 use App\Http\Resources\BookResource;
+use App\Http\Resources\GenreResource;
 use App\Models\Book;
+use App\Models\Genre;
 use App\Services\PublicCatalogCache;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +23,24 @@ use Throwable;
  */
 class AuthorBookController extends Controller
 {
+    /**
+     * List active genres ordered alphabetically for author book creation and editing.
+     */
+    public function genres(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Book::class);
+
+        $genres = Genre::query()
+            ->active()
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
+
+        return ApiResponse::successResponse(
+            GenreResource::collection($genres)->resolve($request)
+        );
+    }
+
     /**
      * Return a paginated list of the authenticated author's books, latest first.
      */

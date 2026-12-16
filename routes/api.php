@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AdminController;
+use App\Http\Controllers\Api\AdminGenreController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AuthorBookController;
 use App\Http\Controllers\Api\AuthorPromotionController;
@@ -35,6 +36,7 @@ Route::prefix('auth')->group(function (): void {
 });
 
 Route::middleware(['auth:sanctum', 'role:author'])->prefix('author')->group(function (): void {
+    Route::get('/genres', [AuthorBookController::class, 'genres']);
     Route::get('/books', [AuthorBookController::class, 'index']);
     Route::post('/books', [AuthorBookController::class, 'store']);
     Route::get('/books/{book}', [AuthorBookController::class, 'show']);
@@ -56,6 +58,10 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::get('/inquiries', [AdminController::class, 'inquiries']);
     Route::post('/inquiries/{inquiry}/reply', [AdminController::class, 'reply']);
     Route::get('/subscribers', [AdminController::class, 'subscribers']);
+    Route::get('/genres', [AdminGenreController::class, 'index']);
+    Route::post('/genres', [AdminGenreController::class, 'store']);
+    Route::patch('/genres/{genre}', [AdminGenreController::class, 'update']);
+    Route::delete('/genres/{genre}', [AdminGenreController::class, 'destroy']);
 });
 
 Route::post('/webhooks/stripe', StripeWebhookController::class);
