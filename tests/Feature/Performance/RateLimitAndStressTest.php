@@ -2,6 +2,7 @@
 
 use App\Models\Book;
 use App\Models\ContactInquiry;
+use App\Models\Genre;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
@@ -639,4 +640,306 @@ test('public_token_single_record_lookups_and_burst_reads_stay_constant_query_and
 
     expect($featuredHitQueriesCount)->toBe(0)
         ->and($elapsedMs)->toBeLessThan(3000.0);
+});
+
+test('promotion eligibility and admin genres endpoints maintain bounded query counts with 12+ genres, plans, and orders', function () {
+    $admin = createStressUser(User::ROLE_ADMIN, 'Genre Query Admin', 'genre-q-admin');
+    $author = createStressUser(User::ROLE_AUTHOR, 'Eligibility Query Author', 'elig-q-author');
+
+    $genres = [];
+    for ($i = 1; $i <= 16; $i++) {
+        $genres[] = Genre::create([
+            'name' => sprintf('Stress Genre %02d %s', $i, uniqid()),
+            'slug' => sprintf('stress-genre-%02d-%s', $i, uniqid()),
+            'active' => $i <= 14,
+        ]);
+    }
+
+    $targetBook = createStressBook($author, [
+        'genre_id' => $genres[0]->id,
+        'title' => 'Eligibility Query Budget Book',
+        'price' => '0.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    // Seed additional books across genres so admin genre counts are non-trivial
+    foreach (array_slice($genres, 0, 8) as $index => $genre) {
+        createStressBook($author, [
+            'genre_id' => $genre->id,
+            'title' => "Genre Book {$index}",
+        ]);
+    }
+
+    $plans = [];
+    for ($i = 1; $i <= 12; $i++) {
+        $plan = PromotionPlan::create([
+            'name' => "Stress Plan {$i}",
+            'slug' => "stress-elig-plan-{$i}-".uniqid('', true),
+            'price' => '25.00',
+            'description' => "Eligibility query budget test plan {$i}.",
+            'duration_days' => 1,
+            'active' => true,
+            'all_genres' => $i % 3 === 0,
+            'requires_free_book' => $i % 4 === 0,
+            'allowed_weekdays' => $i % 5 === 0 ? [1] : null,
+            'cooldown_days' => 30,
+        ]);
+
+        if (! $plan->all_genres) {
+            $plan->genres()->sync([$genres[0]->id, $genres[1]->id, $genres[2]->id]);
+        }
+
+        $plans[] = $plan;
+    }
+
+    $today = CarbonImmutable::today();
+    for ($i = 1; $i <= 14; $i++) {
+        $orderDate = $today->addDays($i * 35);
+        $plan = $plans[$i % count($plans)];
+
+        PromotionOrder::create([
+            'user_id' => $author->id,
+            'book_id' => $targetBook->id,
+            'plan_id' => $plan->id,
+            'promotion_date' => $orderDate,
+            'promotion_ends_at' => $orderDate->addDays($plan->duration_days),
+            'amount' => $plan->price,
+            'status' => match ($i % 3) {
+                0 => PromotionOrder::STATUS_PAID,
+                1 => PromotionOrder::STATUS_FAILED,
+                default => PromotionOrder::STATUS_PENDING,
+            },
+            'stripe_payment_intent_id' => "pi_elig_q_{$i}_".uniqid('', true),
+            'paid_at' => $i % 3 === 0 ? now() : null,
+            'expires_at' => $i % 3 === 2 ? now()->addMinutes(20) : null,
+        ]);
+    }
+
+    // 1. Author promotion-eligibility endpoint <= 8 queries
+    Sanctum::actingAs($author);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $eligRes = $this->getJson("/api/author/books/{$targetBook->public_token}/promotion-eligibility");
+    $eligQueries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $eligRes->assertOk()
+        ->assertJsonStructure([
+            'success',
+            'data' => ['server_today', 'book', 'plans', 'blocked_windows'],
+            'error',
+            'meta',
+        ]);
+
+    expect(count($eligRes->json('data.plans')))->toBeGreaterThanOrEqual(12)
+        ->and(count($eligQueries))->toBeLessThanOrEqual(8);
+
+    // 2. Admin genres listing <= 8 queries
+    $this->app['auth']->forgetGuards();
+    Sanctum::actingAs($admin);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $genresRes = $this->getJson('/api/admin/genres');
+    $genresQueries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $genresRes->assertOk();
+
+    expect(count($genresRes->json('data')))->toBeGreaterThanOrEqual(16)
+        ->and(count($genresQueries))->toBeLessThanOrEqual(8);
+});
+
+test('burst checkout simulation on the same book enforces option b supersession and 30-day paid lock', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+    $gateway->setDefaultStatus('requires_payment_method');
+
+    // Raise checkout throttle for this burst-logic test so all sequential calls reach CreatePromotionOrderAction
+    config()->set('bookboost.rate_limits.checkout', 50);
+
+    $author = createStressUser(User::ROLE_AUTHOR, 'Burst Supersede Author', 'burst-sup');
+    $genre = Genre::firstOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
+    $book = createStressBook($author, [
+        'genre_id' => $genre->id,
+        'title' => 'Burst Checkout Supersession Book',
+        'price' => '14.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+    $plan = createStressPlan('burst-sup-plan');
+    $token = $author->createToken('test')->plainTextToken;
+    $today = CarbonImmutable::today();
+
+    $lastIntentId = null;
+
+    // 1. Rapid unpaid burst: Option B supersedes prior unpaid pending order every time
+    for ($i = 0; $i < 10; $i++) {
+        $res = $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $book->public_token,
+            'plan_id' => $plan->id,
+            'promotion_date' => $today->addDays($i)->toDateString(),
+        ]);
+
+        $res->assertCreated();
+        $lastIntentId = $res->json('data.order.stripe_payment_intent_id');
+
+        $pendingCount = PromotionOrder::query()
+            ->where('book_id', $book->id)
+            ->where('status', PromotionOrder::STATUS_PENDING)
+            ->count();
+        $failedCount = PromotionOrder::query()
+            ->where('book_id', $book->id)
+            ->where('status', PromotionOrder::STATUS_FAILED)
+            ->count();
+
+        expect($pendingCount)->toBe(1)
+            ->and($failedCount)->toBe($i)
+            ->and($gateway->getCancelledIntents())->toHaveCount($i);
+    }
+
+    // 2. Simulate PaymentIntent succeeding right before another burst checkout arrives:
+    // CreatePromotionOrderAction must reconcile the pending order to paid and block the new checkout with 422
+    expect($lastIntentId)->not->toBeNull();
+    $gateway->setIntentStatus((string) $lastIntentId, 'succeeded');
+
+    $paidAnchorDate = $today->addDays(9);
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $book->public_token,
+        'plan_id' => $plan->id,
+        'promotion_date' => $paidAnchorDate->addDays(5)->toDateString(),
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['promotion_date']]);
+
+    expect(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PAID)->count())->toBe(1)
+        ->and(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PENDING)->count())->toBe(0);
+
+    // 3. Subsequent checkouts within the 30-day cooldown window all fail 422 with zero duplicate paid or pending orders
+    foreach ([0, 14, 29] as $offset) {
+        $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $book->public_token,
+            'plan_id' => $plan->id,
+            'promotion_date' => $paidAnchorDate->addDays($offset)->toDateString(),
+        ])->assertStatus(422);
+    }
+
+    expect(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PAID)->count())->toBe(1)
+        ->and(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PENDING)->count())->toBe(0);
+
+    // 4. Checkout outside the 30-day window succeeds cleanly
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $book->public_token,
+        'plan_id' => $plan->id,
+        'promotion_date' => $paidAnchorDate->addDays(30)->toDateString(),
+    ])->assertCreated();
+
+    expect(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PAID)->count())->toBe(1)
+        ->and(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PENDING)->count())->toBe(1);
+});
+
+test('throttle checkout enforces 429 ceiling across checkout, order cancel, and promotion eligibility', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+    $gateway->setDefaultStatus('requires_payment_method');
+
+    $genre = Genre::firstOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
+    $plan = createStressPlan('throttle-429-plan');
+    $today = CarbonImmutable::today()->toDateString();
+
+    // 1. Exhaust throttle:checkout on /api/author/checkout
+    $checkoutAuthor = createStressUser(User::ROLE_AUTHOR, 'Throttle Checkout Author', 'thr-chk');
+    $checkoutBook = createStressBook($checkoutAuthor, ['genre_id' => $genre->id]);
+    $checkoutToken = $checkoutAuthor->createToken('test')->plainTextToken;
+
+    $this->app['auth']->forgetGuards();
+    for ($i = 0; $i < 15; $i++) {
+        $this->withToken($checkoutToken)->postJson('/api/author/checkout', [
+            'book_token' => $checkoutBook->public_token,
+            'plan_id' => $plan->id,
+            'promotion_date' => $today,
+        ])->assertCreated();
+    }
+
+    $checkout429 = $this->withToken($checkoutToken)->postJson('/api/author/checkout', [
+        'book_token' => $checkoutBook->public_token,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today,
+    ]);
+    $checkout429->assertStatus(429)
+        ->assertHeader('X-RateLimit-Limit', '15')
+        ->assertHeader('X-RateLimit-Remaining', '0')
+        ->assertHeader('Retry-After')
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+            'meta' => null,
+        ]);
+
+    // 2. Exhaust throttle:checkout and verify 429 on /api/author/orders/{order}/cancel
+    $cancelAuthor = createStressUser(User::ROLE_AUTHOR, 'Throttle Cancel Author', 'thr-can');
+    $cancelBook = createStressBook($cancelAuthor, ['genre_id' => $genre->id]);
+    $cancelToken = $cancelAuthor->createToken('test')->plainTextToken;
+
+    $this->app['auth']->forgetGuards();
+    $orderRes = $this->withToken($cancelToken)->postJson('/api/author/checkout', [
+        'book_token' => $cancelBook->public_token,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today,
+    ])->assertCreated();
+    $orderToken = $orderRes->json('data.order.public_token');
+
+    for ($i = 0; $i < 14; $i++) {
+        $this->withToken($cancelToken)
+            ->getJson("/api/author/books/{$cancelBook->public_token}/promotion-eligibility")
+            ->assertOk();
+    }
+
+    $cancel429 = $this->withToken($cancelToken)
+        ->postJson("/api/author/orders/{$orderToken}/cancel");
+    $cancel429->assertStatus(429)
+        ->assertHeader('X-RateLimit-Limit', '15')
+        ->assertHeader('X-RateLimit-Remaining', '0')
+        ->assertHeader('Retry-After')
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+            'meta' => null,
+        ]);
+
+    expect(PromotionOrder::where('public_token', $orderToken)->value('status'))
+        ->toBe(PromotionOrder::STATUS_PENDING);
+
+    // 3. Exhaust throttle:checkout and verify 429 on /api/author/books/{book}/promotion-eligibility
+    $eligAuthor = createStressUser(User::ROLE_AUTHOR, 'Throttle Eligibility Author', 'thr-elig');
+    $eligBook = createStressBook($eligAuthor, ['genre_id' => $genre->id]);
+    $eligToken = $eligAuthor->createToken('test')->plainTextToken;
+
+    $this->app['auth']->forgetGuards();
+    for ($i = 0; $i < 15; $i++) {
+        $this->withToken($eligToken)
+            ->getJson("/api/author/books/{$eligBook->public_token}/promotion-eligibility")
+            ->assertOk();
+    }
+
+    $this->withToken($eligToken)
+        ->getJson("/api/author/books/{$eligBook->public_token}/promotion-eligibility")
+        ->assertStatus(429)
+        ->assertHeader('X-RateLimit-Limit', '15')
+        ->assertHeader('X-RateLimit-Remaining', '0')
+        ->assertHeader('Retry-After')
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+            'meta' => null,
+        ]);
+
+    // 4. Separate author remains unaffected
+    $otherAuthor = createStressUser(User::ROLE_AUTHOR, 'Throttle Isolated Author', 'thr-iso');
+    $otherBook = createStressBook($otherAuthor, ['genre_id' => $genre->id]);
+    $otherToken = $otherAuthor->createToken('test')->plainTextToken;
+
+    $this->app['auth']->forgetGuards();
+    $this->withToken($otherToken)
+        ->getJson("/api/author/books/{$otherBook->public_token}/promotion-eligibility")
+        ->assertOk();
 });

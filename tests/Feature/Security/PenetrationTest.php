@@ -767,3 +767,431 @@ test('malformed_sqli_xss_null_byte_and_oversized_tokens_return_404_or_422_withou
 
     expect($gateway->getCreatedIntents())->toHaveCount(0);
 });
+
+test('cross-author, admin, and guest idor checks block promotion eligibility, checkout, order cancel, book update, and admin genres', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+    $gateway->setDefaultStatus('requires_payment_method');
+
+    $owner = createPentestUser(User::ROLE_AUTHOR, 'Promo IDOR Owner', 'promo-idor-owner');
+    $intruder = createPentestUser(User::ROLE_AUTHOR, 'Promo IDOR Intruder', 'promo-idor-intruder');
+    $admin = createPentestUser(User::ROLE_ADMIN, 'Promo IDOR Admin', 'promo-idor-admin');
+
+    $genre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
+    $ownerBook = createPentestBook($owner, [
+        'genre_id' => $genre->id,
+        'title' => 'Protected Promo Book',
+        'price' => '19.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+    $plan = createPentestPlan();
+
+    $ownerOrder = PromotionOrder::create([
+        'user_id' => $owner->id,
+        'book_id' => $ownerBook->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays($plan->duration_days),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_promo_idor_'.uniqid('', true),
+        'expires_at' => now()->addMinutes(25),
+    ]);
+
+    $intruderToken = $intruder->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    // 1. Unauthenticated guests -> 401
+    $this->getJson("/api/author/books/{$ownerBook->public_token}/promotion-eligibility")->assertStatus(401);
+    $this->postJson("/api/author/orders/{$ownerOrder->public_token}/cancel")->assertStatus(401);
+    $this->getJson('/api/admin/genres')->assertStatus(401);
+    $this->postJson('/api/admin/genres', ['name' => 'Guest Genre'])->assertStatus(401);
+    $this->patchJson("/api/admin/genres/{$genre->id}", ['name' => 'Guest Edit'])->assertStatus(401);
+    $this->deleteJson("/api/admin/genres/{$genre->id}")->assertStatus(401);
+
+    // 2. Cross-author IDOR (Author B) -> 403 on Author A's resources and on all admin genre routes
+    $this->app['auth']->forgetGuards();
+    $this->withToken($intruderToken)
+        ->getJson("/api/author/books/{$ownerBook->public_token}/promotion-eligibility")
+        ->assertStatus(403);
+    $this->withToken($intruderToken)
+        ->postJson('/api/author/checkout', [
+            'book_token' => $ownerBook->public_token,
+            'plan_id' => $plan->id,
+            'promotion_date' => CarbonImmutable::today()->toDateString(),
+        ])
+        ->assertStatus(403);
+    $this->withToken($intruderToken)
+        ->postJson("/api/author/orders/{$ownerOrder->public_token}/cancel")
+        ->assertStatus(403);
+    $this->withToken($intruderToken)
+        ->putJson("/api/author/books/{$ownerBook->public_token}", [
+            'genre_id' => $genre->id,
+            'title' => 'IDOR Overwrite Attempt',
+            'description' => 'Intruder attempting to overwrite another author book.',
+            'price' => '9.99',
+        ])
+        ->assertStatus(403);
+
+    $this->withToken($intruderToken)->getJson('/api/admin/genres')->assertStatus(403);
+    $this->withToken($intruderToken)->postJson('/api/admin/genres', ['name' => 'Author Genre Attempt'])->assertStatus(403);
+    $this->withToken($intruderToken)->patchJson("/api/admin/genres/{$genre->id}", ['active' => false])->assertStatus(403);
+    $this->withToken($intruderToken)->deleteJson("/api/admin/genres/{$genre->id}")->assertStatus(403);
+
+    // 3. Admin cannot access author-scoped promotion eligibility or order cancel routes -> 403
+    $this->app['auth']->forgetGuards();
+    $this->withToken($adminToken)
+        ->getJson("/api/author/books/{$ownerBook->public_token}/promotion-eligibility")
+        ->assertStatus(403);
+    $this->withToken($adminToken)
+        ->postJson("/api/author/orders/{$ownerOrder->public_token}/cancel")
+        ->assertStatus(403);
+
+    expect($ownerBook->fresh()->title)->toBe('Protected Promo Book')
+        ->and($ownerOrder->fresh()->status)->toBe(PromotionOrder::STATUS_PENDING)
+        ->and($genre->fresh()->active)->toBeTrue()
+        ->and($gateway->getCreatedIntents())->toHaveCount(0)
+        ->and($gateway->getCancelledIntents())->toHaveCount(0);
+});
+
+test('numeric ids are rejected with 404 on promotion eligibility and order cancel endpoints', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Numeric Probe Author', 'num-probe');
+    $book = createPentestBook($author, ['title' => 'Numeric Probe Book']);
+    $plan = createPentestPlan();
+
+    $order = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDays($plan->duration_days),
+        'amount' => $plan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_num_probe_'.uniqid('', true),
+    ]);
+
+    $authorToken = $author->createToken('test')->plainTextToken;
+
+    $assertSafeNotFound = function ($response): void {
+        $response->assertStatus(404)
+            ->assertJson([
+                'success' => false,
+                'data' => null,
+                'error' => 'Resource not found.',
+                'meta' => null,
+            ]);
+
+        $body = (string) $response->getContent();
+        expect($body)->not->toContain('App\\Models')
+            ->and($body)->not->toContain('No query results');
+    };
+
+    $this->app['auth']->forgetGuards();
+    $assertSafeNotFound($this->withToken($authorToken)->getJson("/api/author/books/{$book->id}/promotion-eligibility"));
+    $assertSafeNotFound($this->withToken($authorToken)->postJson("/api/author/orders/{$order->id}/cancel"));
+
+    // Checkout rejects numeric ID supplied in book_token with 422
+    $this->withToken($authorToken)->postJson('/api/author/checkout', [
+        'book_token' => (string) $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['book_token']]);
+
+    expect($order->fresh()->status)->toBe(PromotionOrder::STATUS_PENDING)
+        ->and($gateway->getCancelledIntents())->toHaveCount(0);
+});
+
+test('parameter tampering and mass assignment cannot spoof checkout fields, invalid genres, or admin genre payloads', function () {
+    $gateway = new FakePaymentGateway;
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+    $gateway->setDefaultStatus('requires_payment_method');
+
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Tamper Author', 'tamper-author');
+    $victim = createPentestUser(User::ROLE_AUTHOR, 'Tamper Victim', 'tamper-victim');
+    $admin = createPentestUser(User::ROLE_ADMIN, 'Tamper Admin', 'tamper-admin');
+
+    $activeGenre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
+    $inactiveGenre = Genre::create([
+        'name' => 'Tamper Inactive Genre '.uniqid(),
+        'slug' => 'tamper-inactive-'.uniqid(),
+        'active' => false,
+    ]);
+
+    $book = createPentestBook($author, [
+        'genre_id' => $activeGenre->id,
+        'title' => 'Tamper Test Book',
+        'price' => '19.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $plan = PromotionPlan::create([
+        'name' => 'Tamper Guard Plan',
+        'slug' => 'tamper-guard-plan-'.uniqid('', true),
+        'price' => '49.00',
+        'description' => 'Server-priced promotion plan.',
+        'duration_days' => 3,
+        'active' => true,
+        'all_genres' => true,
+        'requires_free_book' => false,
+        'cooldown_days' => 30,
+    ]);
+
+    $authorToken = $author->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+    $forgedOrderToken = 'forgedOrderToken12345678';
+
+    // 1. Checkout parameter tampering & mass-assignment
+    $this->app['auth']->forgetGuards();
+    $checkoutRes = $this->withToken($authorToken)->postJson('/api/author/checkout', [
+        'id' => 999999,
+        'public_token' => $forgedOrderToken,
+        'user_id' => $victim->id,
+        'amount' => '0.01',
+        'status' => PromotionOrder::STATUS_PAID,
+        'paid_at' => now()->toISOString(),
+        'book_token' => $book->public_token,
+        'plan_id' => $plan->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ]);
+
+    $checkoutRes->assertCreated();
+    $createdOrder = PromotionOrder::findOrFail($checkoutRes->json('data.order.id'));
+
+    expect($createdOrder->id)->not->toBe(999999)
+        ->and($createdOrder->public_token)->not->toBe($forgedOrderToken)
+        ->and($createdOrder->public_token)->toMatch('/^[A-Za-z0-9]{24}$/')
+        ->and($createdOrder->user_id)->toBe($author->id)
+        ->and($createdOrder->user_id)->not->toBe($victim->id)
+        ->and($createdOrder->amount)->toBe('49.00')
+        ->and($createdOrder->status)->toBe(PromotionOrder::STATUS_PENDING)
+        ->and($createdOrder->paid_at)->toBeNull();
+
+    $createdIntents = $gateway->getCreatedIntents();
+    expect($createdIntents)->toHaveCount(1)
+        ->and($createdIntents[0]['amount_cents'])->toBe(4900);
+
+    // 2. Non-existent and inactive genre_id rejected with 422 on book create and update
+    $this->withToken($authorToken)->postJson('/api/author/books', [
+        'title' => 'Missing Genre Book',
+        'description' => 'Book referencing a non-existent genre id.',
+        'genre_id' => 999999,
+        'price' => '12.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    $this->withToken($authorToken)->postJson('/api/author/books', [
+        'title' => 'Inactive Genre Book',
+        'description' => 'Book referencing an inactive genre id.',
+        'genre_id' => $inactiveGenre->id,
+        'price' => '12.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'title' => 'Tamper Update Bad Genre',
+        'description' => 'Updating book with non-existent genre id.',
+        'genre_id' => 999999,
+        'price' => '19.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'title' => 'Tamper Update Inactive Genre',
+        'description' => 'Updating book with inactive genre id.',
+        'genre_id' => $inactiveGenre->id,
+        'price' => '19.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    expect($book->fresh()->genre_id)->toBe($activeGenre->id);
+
+    // 3. XSS/SQLi payloads & id/slug mass-assignment on /api/admin/genres (store & update)
+    $this->app['auth']->forgetGuards();
+    $initialGenreCount = Genre::count();
+
+    // Pure script tags strip to empty string -> 422
+    $this->withToken($adminToken)->postJson('/api/admin/genres', [
+        'name' => '<script></script>',
+    ])->assertStatus(422);
+
+    // XSS payload stripped and client-supplied id/slug ignored
+    $xssSuffix = uniqid();
+    $xssGenreRes = $this->withToken($adminToken)->postJson('/api/admin/genres', [
+        'id' => 999999,
+        'public_token' => 'ignoredToken123456789012',
+        'slug' => 'tampered-custom-slug',
+        'name' => "<script>alert(1)</script>Speculative {$xssSuffix}",
+    ]);
+
+    $xssGenreRes->assertCreated();
+    $createdGenre = Genre::findOrFail($xssGenreRes->json('data.id'));
+
+    expect($createdGenre->id)->not->toBe(999999)
+        ->and($createdGenre->name)->not->toContain('<script>')
+        ->and($createdGenre->slug)->not->toBe('tampered-custom-slug');
+
+    $originalGenreSlug = $createdGenre->slug;
+
+    // SQLi payload is parameterized safely without executing SQL or dropping tables
+    $sqliRes = $this->withToken($adminToken)->postJson('/api/admin/genres', [
+        'name' => "' OR 1=1 -- ".uniqid(),
+    ]);
+    $sqliRes->assertCreated();
+    expect(Genre::count())->toBe($initialGenreCount + 2);
+
+    // Update endpoint strips XSS, ignores mass-assigned id/slug, and handles SQLi safely
+    $updateXssRes = $this->withToken($adminToken)->patchJson("/api/admin/genres/{$createdGenre->id}", [
+        'id' => 999999,
+        'slug' => 'hijacked-slug',
+        'name' => '<svg onload=alert(1)>Clean Genre '.$xssSuffix,
+    ]);
+
+    $updateXssRes->assertOk()
+        ->assertJsonPath('data.id', $createdGenre->id)
+        ->assertJsonPath('data.slug', $originalGenreSlug);
+
+    expect($createdGenre->fresh()->name)->toBe('Clean Genre '.$xssSuffix)
+        ->and($createdGenre->fresh()->slug)->toBe($originalGenreSlug);
+
+    $this->withToken($adminToken)->patchJson("/api/admin/genres/{$createdGenre->id}", [
+        'name' => "'; DROP TABLE genres;-- ".$xssSuffix,
+    ])->assertOk();
+
+    expect(Genre::count())->toBe($initialGenreCount + 2);
+});
+
+test('raw api payloads cannot bypass active or pending promotion edit locks on price, genre_id, or status', function () {
+    $author = createPentestUser(User::ROLE_AUTHOR, 'Lock Bypass Author', 'lock-bypass');
+    $authorToken = $author->createToken('test')->plainTextToken;
+
+    $romanceGenre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
+    $horrorGenre = Genre::updateOrCreate(['slug' => 'horror'], ['name' => 'Horror', 'active' => true]);
+
+    $permaFreePlan = PromotionPlan::create([
+        'name' => 'Perma Free',
+        'slug' => 'perma-free-pentest-'.uniqid(),
+        'price' => '15.00',
+        'description' => 'Requires $0.00 price.',
+        'duration_days' => 1,
+        'active' => true,
+        'all_genres' => true,
+        'requires_free_book' => true,
+        'cooldown_days' => 30,
+    ]);
+
+    $pillowtalkPlan = PromotionPlan::create([
+        'name' => 'Pillowtalkbooks',
+        'slug' => 'pillowtalkbooks-pentest-'.uniqid(),
+        'price' => '19.00',
+        'description' => 'Romance-only promotion.',
+        'duration_days' => 1,
+        'active' => true,
+        'all_genres' => false,
+        'requires_free_book' => false,
+        'cooldown_days' => 30,
+    ]);
+    $pillowtalkPlan->genres()->sync([$romanceGenre->id]);
+
+    $book = createPentestBook($author, [
+        'genre_id' => $romanceGenre->id,
+        'title' => 'Locked Free Romance Book',
+        'price' => '0.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $today = CarbonImmutable::today();
+
+    // 1. Active paid Perma Free promotion blocks raising price to 0.01 and switching to draft
+    $paidPermaOrder = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $permaFreePlan->id,
+        'promotion_date' => $today,
+        'promotion_ends_at' => $today->addDays(1),
+        'amount' => $permaFreePlan->price,
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_lock_perma_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    $this->app['auth']->forgetGuards();
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'genre_id' => $romanceGenre->id,
+        'title' => 'Locked Free Romance Book',
+        'description' => 'Attempting to raise price to 0.01 during active Perma Free promo.',
+        'price' => '0.01',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['price']]);
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'genre_id' => $romanceGenre->id,
+        'title' => 'Locked Free Romance Book',
+        'description' => 'Attempting to switch status to draft during active Perma Free promo.',
+        'price' => '0.00',
+        'status' => Book::STATUS_DRAFT,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['status']]);
+
+    expect($book->fresh()->price)->toBe('0.00')
+        ->and($book->fresh()->status)->toBe(Book::STATUS_PUBLISHED);
+
+    // 2. Live pending Pillowtalkbooks promotion blocks changing genre_id, switching to draft, and combined multi-field bypass
+    $paidPermaOrder->update(['promotion_ends_at' => $today->subDay()]);
+
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $pillowtalkPlan->id,
+        'promotion_date' => $today->addDays(5),
+        'promotion_ends_at' => $today->addDays(6),
+        'amount' => $pillowtalkPlan->price,
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_lock_pillow_'.uniqid('', true),
+        'expires_at' => now()->addMinutes(20),
+    ]);
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'genre_id' => $horrorGenre->id,
+        'title' => 'Locked Free Romance Book',
+        'description' => 'Attempting to change genre_id during pending Pillowtalkbooks promo.',
+        'price' => '0.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'genre_id' => $romanceGenre->id,
+        'title' => 'Locked Free Romance Book',
+        'description' => 'Attempting to switch to draft during pending Pillowtalkbooks promo.',
+        'price' => '0.00',
+        'status' => Book::STATUS_DRAFT,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['status']]);
+
+    // Also restore active Perma Free lock and verify simultaneous bypass of price + genre_id + status fails on all 3 fields
+    $paidPermaOrder->update(['promotion_ends_at' => $today->addDays(2)]);
+
+    $this->withToken($authorToken)->putJson("/api/author/books/{$book->public_token}", [
+        'genre_id' => $horrorGenre->id,
+        'title' => 'Simultaneous Bypass Attempt',
+        'description' => 'Attempting to bypass price, genre_id, and status together.',
+        'price' => '0.01',
+        'status' => Book::STATUS_DRAFT,
+    ])->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['price', 'genre_id', 'status']]);
+
+    $freshBook = $book->fresh();
+    expect($freshBook->price)->toBe('0.00')
+        ->and($freshBook->genre_id)->toBe($romanceGenre->id)
+        ->and($freshBook->status)->toBe(Book::STATUS_PUBLISHED)
+        ->and($freshBook->title)->toBe('Locked Free Romance Book');
+});
