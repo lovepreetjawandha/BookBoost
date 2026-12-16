@@ -3,14 +3,19 @@
 namespace App\Services;
 
 use App\Exceptions\BrevoDeliveryException;
+use App\Exceptions\BrevoPermanentException;
+use App\Exceptions\BrevoRecipientBounceException;
+use App\Exceptions\BrevoTransientException;
 use App\Models\ContactInquiry;
+use App\Models\DailyCampaign;
 use App\Models\PromotionOrder;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /**
- * Sends transactional inquiry reply and promotion receipt emails through the Brevo v3 SMTP HTTP API.
+ * Sends transactional and promotional campaign emails through the Brevo v3 SMTP HTTP API.
  */
 class BrevoMailerService
 {
@@ -83,7 +88,98 @@ class BrevoMailerService
     }
 
     /**
-     * Dispatch a transactional email payload via Brevo's v3 SMTP HTTP endpoint.
+     * Send a single personalized daily campaign email via Brevo and return its messageId.
+     *
+     * @throws BrevoTransientException
+     * @throws BrevoRecipientBounceException
+     * @throws BrevoPermanentException
+     */
+    public function sendCampaignEmail(
+        string $toEmail,
+        string $subject,
+        string $textContent,
+        string $htmlContent,
+        string $campaignDate,
+        string $unsubscribeUrl,
+    ): ?string {
+        return $this->sendEmail(
+            toEmail: $toEmail,
+            toName: $toEmail,
+            subject: $subject,
+            textContent: $textContent,
+            htmlContent: $htmlContent,
+            failureContext: 'campaign email',
+            tags: ["daily-campaign-{$campaignDate}"],
+            headers: ['List-Unsubscribe' => "<{$unsubscribeUrl}>"],
+        );
+    }
+
+    /**
+     * Send a post-run campaign analytics summary email to an admin recipient via Brevo.
+     *
+     * @param  array<string, int|float|string>  $analyticsSummary
+     *
+     * @throws BrevoDeliveryException
+     */
+    public function sendAdminCampaignSummary(
+        string $toEmail,
+        string $toName,
+        DailyCampaign $campaign,
+        array $analyticsSummary = [],
+    ): void {
+        $campaignDate = $campaign->campaign_date?->toDateString() ?? now()->toDateString();
+        $eligible = (int) ($analyticsSummary['total_eligible'] ?? $campaign->total_eligible);
+        $sent = (int) ($analyticsSummary['sent_count'] ?? $campaign->sent_count);
+        $opened = (int) ($analyticsSummary['opened_count'] ?? $campaign->opened_count);
+        $clicked = (int) ($analyticsSummary['clicked_count'] ?? $campaign->clicked_count);
+        $proceeded = (int) ($analyticsSummary['proceeded_count'] ?? $campaign->proceeded_count);
+
+        $metrics = [
+            'total_eligible' => $eligible,
+            'sent_count' => $sent,
+            'failed_count' => (int) ($analyticsSummary['failed_count'] ?? $campaign->failed_count),
+            'opened_count' => $opened,
+            'clicked_count' => $clicked,
+            'proceeded_count' => $proceeded,
+            'ignored_count' => (int) ($analyticsSummary['ignored_count'] ?? max(0, $sent - $opened)),
+            'unsubscribed_count' => (int) ($analyticsSummary['unsubscribed_count'] ?? $campaign->unsubscribed_count),
+            'bounced_count' => (int) ($analyticsSummary['bounced_count'] ?? $campaign->bounced_count),
+        ];
+
+        $rates = [
+            'delivery_rate' => number_format((float) ($analyticsSummary['delivery_rate'] ?? ($eligible > 0 ? ($sent / $eligible) * 100 : 0)), 1),
+            'open_rate' => number_format((float) ($analyticsSummary['open_rate'] ?? ($sent > 0 ? ($opened / $sent) * 100 : 0)), 1),
+            'interest_rate' => number_format((float) ($analyticsSummary['interest_rate'] ?? ($sent > 0 ? ($clicked / $sent) * 100 : 0)), 1),
+            'proceed_rate' => number_format((float) ($analyticsSummary['proceed_rate'] ?? ($sent > 0 ? ($proceeded / $sent) * 100 : 0)), 1),
+        ];
+
+        $viewData = [
+            'recipientName' => $toName !== '' ? $toName : 'Admin',
+            'campaignDate' => $campaignDate,
+            'runType' => (string) $campaign->run_type,
+            'statusLabel' => str_replace('_', ' ', ucfirst((string) $campaign->status)),
+            'campaignSubject' => (string) $campaign->subject,
+            'metrics' => $metrics,
+            'rates' => $rates,
+            'dashboardUrl' => rtrim((string) config('app.url'), '/').'/admin/campaigns',
+        ];
+
+        $this->sendEmail(
+            toEmail: $toEmail,
+            toName: $toName,
+            subject: "BookBoost Campaign Summary ({$campaignDate})",
+            textContent: view('emails.campaign-admin-summary-text', $viewData)->render(),
+            htmlContent: view('emails.campaign-admin-summary', $viewData)->render(),
+            failureContext: 'admin campaign summary email',
+            tags: ["daily-campaign-summary-{$campaignDate}"],
+        );
+    }
+
+    /**
+     * Dispatch an email payload via Brevo's v3 SMTP HTTP endpoint and classify any failures.
+     *
+     * @param  list<string>  $tags
+     * @param  array<string, string>  $headers
      *
      * @throws BrevoDeliveryException
      */
@@ -94,17 +190,43 @@ class BrevoMailerService
         string $textContent,
         string $htmlContent,
         string $failureContext,
-    ): void {
+        array $tags = [],
+        array $headers = [],
+    ): ?string {
         $apiKey = trim((string) config('services.brevo.api_key'));
         if ($apiKey === '') {
-            throw new BrevoDeliveryException('Brevo API key is not configured.');
+            throw new BrevoPermanentException('Brevo API key is not configured.');
         }
 
         $senderEmail = trim((string) config('mail.from.address'));
         $senderName = trim((string) config('mail.from.name'));
 
         if ($senderEmail === '') {
-            throw new BrevoDeliveryException('Sender email address is not configured.');
+            throw new BrevoPermanentException('Sender email address is not configured.');
+        }
+
+        $payload = [
+            'sender' => [
+                'name' => $senderName !== '' ? $senderName : 'BookBoost',
+                'email' => $senderEmail,
+            ],
+            'to' => [
+                [
+                    'email' => $toEmail,
+                    'name' => $toName !== '' ? $toName : $toEmail,
+                ],
+            ],
+            'subject' => $subject,
+            'textContent' => $textContent,
+            'htmlContent' => $htmlContent,
+        ];
+
+        if ($tags !== []) {
+            $payload['tags'] = $tags;
+        }
+
+        if ($headers !== []) {
+            $payload['headers'] = $headers;
         }
 
         try {
@@ -112,24 +234,11 @@ class BrevoMailerService
                 'api-key' => $apiKey,
                 'Accept' => 'application/json',
             ])
+                ->connectTimeout(3)
                 ->timeout(10)
-                ->post(self::ENDPOINT, [
-                    'sender' => [
-                        'name' => $senderName !== '' ? $senderName : 'BookBoost',
-                        'email' => $senderEmail,
-                    ],
-                    'to' => [
-                        [
-                            'email' => $toEmail,
-                            'name' => $toName !== '' ? $toName : $toEmail,
-                        ],
-                    ],
-                    'subject' => $subject,
-                    'textContent' => $textContent,
-                    'htmlContent' => $htmlContent,
-                ]);
+                ->post(self::ENDPOINT, $payload);
         } catch (ConnectionException $exception) {
-            throw new BrevoDeliveryException(
+            throw new BrevoTransientException(
                 'Unable to reach the email delivery service.',
                 0,
                 $exception
@@ -143,10 +252,57 @@ class BrevoMailerService
         }
 
         if (! $response->successful()) {
-            throw new BrevoDeliveryException(
-                "Email delivery service rejected the {$failureContext} request."
+            $this->throwClassifiedFailure($response, $failureContext);
+        }
+
+        $messageId = $response->json('messageId');
+
+        return is_string($messageId) && trim($messageId) !== '' ? trim($messageId) : null;
+    }
+
+    /**
+     * Translate non-2xx Brevo responses into transient, bounce, or permanent exceptions.
+     *
+     * @throws BrevoTransientException
+     * @throws BrevoRecipientBounceException
+     * @throws BrevoPermanentException
+     */
+    private function throwClassifiedFailure(Response $response, string $failureContext): never
+    {
+        $status = $response->status();
+        $detail = $this->extractBrevoErrorDetail($response);
+        $suffix = $detail !== '' ? ": {$detail}" : '.';
+
+        if ($status === 429 || $status >= 500) {
+            throw new BrevoTransientException(
+                "Email delivery service temporarily unavailable ({$status}) while sending {$failureContext}{$suffix}"
             );
         }
+
+        if ($status === 400) {
+            throw new BrevoRecipientBounceException(
+                "Recipient rejected by email delivery service ({$status}) while sending {$failureContext}{$suffix}"
+            );
+        }
+
+        throw new BrevoPermanentException(
+            "Email delivery service rejected {$failureContext} ({$status}){$suffix}"
+        );
+    }
+
+    private function extractBrevoErrorDetail(Response $response): string
+    {
+        $decoded = $response->json();
+        if (! is_array($decoded)) {
+            return '';
+        }
+
+        $parts = array_filter([
+            is_string($decoded['code'] ?? null) ? trim($decoded['code']) : '',
+            is_string($decoded['message'] ?? null) ? trim($decoded['message']) : '',
+        ]);
+
+        return implode(' - ', $parts);
     }
 
     private function buildInquiryTextContent(ContactInquiry $inquiry, string $replyMessage): string
