@@ -41,6 +41,9 @@ function createStressPlan(string $slugPrefix = 'stress-plan'): PromotionPlan
         'description' => 'Stress test promotion plan.',
         'duration_days' => 3,
         'active' => true,
+        'all_genres' => true,
+        'requires_free_book' => false,
+        'cooldown_days' => 30,
     ]);
 }
 
@@ -129,6 +132,8 @@ test('rate limiters return 429 after burst thresholds on auth, public-forms, and
     $authorToken = $author->createToken('test')->plainTextToken;
     $otherToken = $otherAuthor->createToken('test')->plainTextToken;
     $today = CarbonImmutable::today()->toDateString();
+
+    $gateway->setDefaultStatus('requires_payment_method');
 
     $this->app['auth']->forgetGuards();
     for ($i = 0; $i < 15; $i++) {

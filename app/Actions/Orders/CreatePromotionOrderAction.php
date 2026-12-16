@@ -7,6 +7,7 @@ use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
 use App\Services\Contracts\PaymentGatewayInterface;
+use App\Services\PromotionEligibilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,10 +17,14 @@ use Illuminate\Validation\ValidationException;
  */
 class CreatePromotionOrderAction
 {
-    public function __construct(private readonly PaymentGatewayInterface $paymentGateway) {}
+    public function __construct(
+        private readonly PaymentGatewayInterface $paymentGateway,
+        private readonly PromotionEligibilityService $eligibilityService,
+        private readonly MarkPromotionOrderPaidAction $markPromotionOrderPaid,
+    ) {}
 
     /**
-     * Validate ownership, published state, and active plan, then persist order and PaymentIntent atomically.
+     * Validate ownership, eligibility, and scheduling rules, reconcile prior pending orders, and create checkout.
      *
      * @return array{order: PromotionOrder, client_secret: string, publishable_key: string}
      */
@@ -29,40 +34,90 @@ class CreatePromotionOrderAction
             abort(403, 'You do not own this book.');
         }
 
-        if ($book->status !== Book::STATUS_PUBLISHED) {
+        $startDate = CarbonImmutable::createFromFormat('!Y-m-d', $promotionDate);
+        if ($startDate === false || $startDate->format('Y-m-d') !== $promotionDate) {
             throw ValidationException::withMessages([
-                'book_token' => ['Only published books can be promoted.'],
+                'promotion_date' => ['The promotion date must be a valid YYYY-MM-DD date.'],
             ]);
         }
+        $startDate = $startDate->startOfDay();
 
-        if (! $plan->active) {
-            throw ValidationException::withMessages([
-                'plan_id' => ['The selected promotion plan is not active.'],
-            ]);
-        }
-
-        $startDate = CarbonImmutable::parse($promotionDate)->startOfDay();
         $promotionEndsAt = $startDate->addDays($plan->duration_days)->toDateString();
         $serverAmount = number_format((float) $plan->price, 2, '.', '');
         $amountCents = (int) round(((float) $plan->price) * 100);
+        $ttlMinutes = max(1, (int) config('bookboost.promotions.pending_checkout_ttl_minutes', 30));
 
-        return DB::transaction(function () use (
+        $result = DB::transaction(function () use (
             $user,
             $book,
             $plan,
             $startDate,
             $promotionEndsAt,
             $serverAmount,
-            $amountCents
+            $amountCents,
+            $ttlMinutes,
         ): array {
+            $lockedBook = Book::query()
+                ->whereKey($book->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $pendingOrders = PromotionOrder::query()
+                ->where('book_id', $lockedBook->id)
+                ->where('status', PromotionOrder::STATUS_PENDING)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $unpaidPendingOrders = [];
+            foreach ($pendingOrders as $pendingOrder) {
+                if ($pendingOrder->stripe_payment_intent_id) {
+                    $intentStatus = $this->paymentGateway->retrievePaymentIntentStatus(
+                        $pendingOrder->stripe_payment_intent_id
+                    );
+
+                    if ($intentStatus === 'succeeded') {
+                        $this->markPromotionOrderPaid->execute($pendingOrder);
+
+                        continue;
+                    }
+                }
+
+                $unpaidPendingOrders[] = $pendingOrder;
+            }
+
+            try {
+                if ($lockedBook->status !== Book::STATUS_PUBLISHED) {
+                    throw ValidationException::withMessages([
+                        'book_token' => ['Only published books can be promoted.'],
+                    ]);
+                }
+
+                $this->eligibilityService->assertEligibleForCheckout($lockedBook, $plan, $startDate);
+            } catch (ValidationException $e) {
+                return [
+                    'validation_exception' => $e,
+                ];
+            }
+
+            foreach ($unpaidPendingOrders as $unpaidPendingOrder) {
+                if ($unpaidPendingOrder->stripe_payment_intent_id) {
+                    $this->paymentGateway->cancelPaymentIntent($unpaidPendingOrder->stripe_payment_intent_id);
+                }
+
+                $unpaidPendingOrder->status = PromotionOrder::STATUS_FAILED;
+                $unpaidPendingOrder->save();
+            }
+
             $order = PromotionOrder::create([
                 'user_id' => $user->id,
-                'book_id' => $book->id,
+                'book_id' => $lockedBook->id,
                 'plan_id' => $plan->id,
                 'promotion_date' => $startDate->toDateString(),
                 'promotion_ends_at' => $promotionEndsAt,
                 'amount' => $serverAmount,
                 'status' => PromotionOrder::STATUS_PENDING,
+                'expires_at' => now()->addMinutes($ttlMinutes),
             ]);
 
             $intent = $this->paymentGateway->createPaymentIntent(
@@ -71,7 +126,7 @@ class CreatePromotionOrderAction
                 [
                     'order_id' => (string) $order->id,
                     'user_id' => (string) $user->id,
-                    'book_id' => (string) $book->id,
+                    'book_id' => (string) $lockedBook->id,
                     'plan_id' => (string) $plan->id,
                 ]
             );
@@ -85,5 +140,11 @@ class CreatePromotionOrderAction
                 'publishable_key' => (string) config('services.stripe.key'),
             ];
         });
+
+        if (isset($result['validation_exception'])) {
+            throw $result['validation_exception'];
+        }
+
+        return $result;
     }
 }

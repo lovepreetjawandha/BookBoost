@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Orders\CancelPendingPromotionOrderAction;
 use App\Actions\Orders\ConfirmPromotionOrderAction;
 use App\Actions\Orders\CreatePromotionOrderAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Author\CreateCheckoutRequest;
+use App\Http\Resources\BookResource;
 use App\Http\Resources\PromotionOrderResource;
 use App\Http\Resources\PromotionPlanResource;
 use App\Models\Book;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
+use App\Services\PromotionEligibilityService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,6 +32,7 @@ class AuthorPromotionController extends Controller
 
         $plans = PromotionPlan::query()
             ->active()
+            ->with('genres:id,name,slug')
             ->orderBy('duration_days')
             ->orderBy('id')
             ->get();
@@ -36,6 +40,71 @@ class AuthorPromotionController extends Controller
         return ApiResponse::successResponse(
             PromotionPlanResource::collection($plans)->resolve($request)
         );
+    }
+
+    /**
+     * Evaluate plan eligibility and 30-day blocked scheduling windows for an author's book.
+     */
+    public function eligibility(
+        Request $request,
+        Book $book,
+        PromotionEligibilityService $eligibilityService,
+    ): JsonResponse {
+        $this->authorize('view', $book);
+
+        $today = $eligibilityService->serverToday();
+        $todayString = $today->toDateString();
+
+        $book->setRelation('author', $request->user());
+        $book->load([
+            'genre:id,name,slug',
+            'promotionOrders' => static function ($query): void {
+                $query->with('plan.genres:id,name,slug')
+                    ->orderBy('promotion_date')
+                    ->orderBy('id');
+            },
+        ]);
+
+        $activePromotion = $book->promotionOrders
+            ->filter(fn (PromotionOrder $order): bool => $order->status === PromotionOrder::STATUS_PAID
+                && $order->promotion_date !== null
+                && $order->promotion_ends_at !== null
+                && $order->promotion_date->toDateString() <= $todayString
+                && $order->promotion_ends_at->toDateString() > $todayString)
+            ->sortByDesc(fn (PromotionOrder $order): array => [
+                $order->paid_at?->getTimestamp() ?? 0,
+                $order->id,
+            ])
+            ->first();
+        $book->setRelation('activePromotionOrder', $activePromotion);
+
+        $plans = PromotionPlan::query()
+            ->active()
+            ->with('genres:id,name,slug')
+            ->orderBy('duration_days')
+            ->orderBy('id')
+            ->get();
+
+        $evaluatedPlans = $plans->map(function (PromotionPlan $plan) use ($book, $eligibilityService, $request): array {
+            $evaluation = $eligibilityService->evaluatePlanForBook($book, $plan);
+
+            return array_merge(
+                PromotionPlanResource::make($plan)->resolve($request),
+                [
+                    'eligible' => $evaluation['eligible'],
+                    'ineligible_reason' => $evaluation['reason'],
+                ]
+            );
+        })->values()->all();
+
+        $maxCooldown = max(30, (int) ($plans->max('cooldown_days') ?? 30));
+
+        return ApiResponse::successResponse([
+            'server_today' => $todayString,
+            'book' => BookResource::make($book)->resolve($request),
+            'plans' => $evaluatedPlans,
+            'blocked_windows' => $eligibilityService->getBlockedWindowsForBook($book, $maxCooldown),
+        ]);
     }
 
     /**
@@ -81,6 +150,22 @@ class AuthorPromotionController extends Controller
         ]);
 
         return ApiResponse::successResponse(PromotionOrderResource::make($confirmedOrder));
+    }
+
+    /**
+     * Cancel an unpaid pending promotion order, or return 409 if already paid/succeeded.
+     */
+    public function cancel(PromotionOrder $order, CancelPendingPromotionOrderAction $cancelOrder): JsonResponse
+    {
+        $this->authorize('cancel', $order);
+
+        $cancelledOrder = $cancelOrder->execute($order);
+        $cancelledOrder->load([
+            'book:id,public_token,title,cover_image,status',
+            'plan:id,name,slug,price,duration_days',
+        ]);
+
+        return ApiResponse::successResponse(PromotionOrderResource::make($cancelledOrder));
     }
 
     /**

@@ -23,6 +23,11 @@ interface PaymentGatewayInterface
     public function retrievePaymentIntentStatus(string $intentId): string;
 
     /**
+     * Cancel an uncaptured PaymentIntent with the payment provider.
+     */
+    public function cancelPaymentIntent(string $intentId): void;
+
+    /**
      * Verify the webhook signature and construct the parsed event object.
      *
      * @throws \UnexpectedValueException

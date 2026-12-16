@@ -28,6 +28,20 @@ class PromotionPlanResource extends JsonResource
             'description' => $this->description,
             'duration_days' => $this->duration_days,
             'active' => (bool) $this->active,
+            'all_genres' => (bool) $this->all_genres,
+            'requires_free_book' => (bool) $this->requires_free_book,
+            'allowed_weekdays' => $this->allowed_weekdays !== null
+                ? array_values(array_map('intval', $this->allowed_weekdays))
+                : null,
+            'cooldown_days' => (int) ($this->cooldown_days ?? 30),
+            'allowed_genres' => $this->whenLoaded('genres', fn (): array => $this->genres
+                ->map(fn ($genre): array => [
+                    'id' => $genre->id,
+                    'name' => $genre->name,
+                    'slug' => $genre->slug,
+                ])
+                ->values()
+                ->all()),
         ];
     }
 }

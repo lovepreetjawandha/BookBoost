@@ -47,8 +47,10 @@ Route::middleware(['auth:sanctum', 'role:author'])->prefix('author')->group(func
     Route::get('/my-promotions', [AuthorPromotionController::class, 'myPromotions']);
 
     Route::middleware('throttle:checkout')->group(function (): void {
+        Route::get('/books/{book}/promotion-eligibility', [AuthorPromotionController::class, 'eligibility']);
         Route::post('/checkout', [AuthorPromotionController::class, 'checkout']);
         Route::post('/orders/{order}/confirm', [AuthorPromotionController::class, 'confirm']);
+        Route::post('/orders/{order}/cancel', [AuthorPromotionController::class, 'cancel']);
     });
 });
 

@@ -23,6 +23,9 @@ class FakePaymentGateway implements PaymentGatewayInterface
     /** @var list<array{id: string, amount_cents: int, currency: string, metadata: array<string, string>}> */
     private array $createdIntents = [];
 
+    /** @var list<string> */
+    private array $cancelledIntents = [];
+
     public function setIntentStatus(string $intentId, string $status): self
     {
         $this->intentStatuses[$intentId] = $status;
@@ -53,6 +56,14 @@ class FakePaymentGateway implements PaymentGatewayInterface
     }
 
     /**
+     * @return list<string>
+     */
+    public function getCancelledIntents(): array
+    {
+        return $this->cancelledIntents;
+    }
+
+    /**
      * @param  array<string, string>  $metadata
      * @return array{id: string, client_secret: string, status: string}
      */
@@ -79,6 +90,12 @@ class FakePaymentGateway implements PaymentGatewayInterface
     public function retrievePaymentIntentStatus(string $intentId): string
     {
         return $this->intentStatuses[$intentId] ?? $this->defaultStatus;
+    }
+
+    public function cancelPaymentIntent(string $intentId): void
+    {
+        $this->cancelledIntents[] = $intentId;
+        $this->setIntentStatus($intentId, 'canceled');
     }
 
     /**

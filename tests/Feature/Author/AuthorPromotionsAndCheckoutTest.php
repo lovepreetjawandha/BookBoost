@@ -3,6 +3,7 @@
 use App\Exceptions\BrevoDeliveryException;
 use App\Jobs\SendPromotionConfirmedEmailJob;
 use App\Models\Book;
+use App\Models\Genre;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
@@ -31,10 +32,41 @@ function createCheckoutTestUser(string $role = User::ROLE_AUTHOR, string $name =
     return $user;
 }
 
+/**
+ * Ensure canonical test genres exist within the current transaction.
+ *
+ * @return array<string, Genre>
+ */
+function ensureCheckoutTestGenres(): array
+{
+    $definitions = [
+        ['name' => 'Romance', 'slug' => 'romance'],
+        ['name' => 'Horror', 'slug' => 'horror'],
+        ['name' => "Children's", 'slug' => 'childrens'],
+        ['name' => 'Fantasy', 'slug' => 'fantasy'],
+    ];
+
+    $genres = [];
+    foreach ($definitions as $genreData) {
+        $genres[$genreData['slug']] = Genre::updateOrCreate(
+            ['slug' => $genreData['slug']],
+            [
+                'name' => $genreData['name'],
+                'active' => true,
+            ]
+        );
+    }
+
+    return $genres;
+}
+
 function createCheckoutTestBook(User $author, array $overrides = []): Book
 {
+    $genres = ensureCheckoutTestGenres();
+
     return Book::create(array_merge([
         'user_id' => $author->id,
+        'genre_id' => $genres['romance']->id,
         'title' => 'Checkout Book '.uniqid('', true),
         'description' => 'A well-crafted book ready for promotional campaign testing.',
         'cover_image' => null,
@@ -50,47 +82,90 @@ function createCheckoutTestBook(User $author, array $overrides = []): Book
  */
 function ensureFourPromotionPlans(): array
 {
+    $genres = ensureCheckoutTestGenres();
+    $canonicalSlugs = [
+        'pillowtalkbooks',
+        '13-horror-street',
+        'momma-says-read',
+        'perma-free',
+    ];
+
+    PromotionPlan::query()
+        ->whereNotIn('slug', $canonicalSlugs)
+        ->update(['active' => false]);
+
     $definitions = [
         [
-            'name' => 'Daily Feature Boost',
-            'slug' => 'daily-feature-boost',
-            'price' => '19.00',
-            'duration_days' => 1,
-            'description' => 'Highlighted placement in the daily reader digest and homepage featured row.',
-            'active' => true,
+            'attributes' => [
+                'name' => 'Pillowtalkbooks',
+                'slug' => 'pillowtalkbooks',
+                'price' => '19.00',
+                'duration_days' => 1,
+                'description' => 'Single-day Romance spotlight featured across our Romance reader digest and homepage showcase.',
+                'active' => true,
+                'all_genres' => false,
+                'requires_free_book' => false,
+                'allowed_weekdays' => null,
+                'cooldown_days' => 30,
+            ],
+            'genre_ids' => [$genres['romance']->id],
         ],
         [
-            'name' => 'Weekend Spotlight',
-            'slug' => 'weekend-spotlight',
-            'price' => '49.00',
-            'duration_days' => 3,
-            'description' => 'Three-day homepage spotlight plus priority placement on the Books directory.',
-            'active' => true,
+            'attributes' => [
+                'name' => '13 Horror Street',
+                'slug' => '13-horror-street',
+                'price' => '29.00',
+                'duration_days' => 1,
+                'description' => 'Single-day Horror feature placing chilling reads in front of dedicated horror subscribers.',
+                'active' => true,
+                'all_genres' => false,
+                'requires_free_book' => false,
+                'allowed_weekdays' => null,
+                'cooldown_days' => 30,
+            ],
+            'genre_ids' => [$genres['horror']->id],
         ],
         [
-            'name' => 'Newsletter Takeover',
-            'slug' => 'newsletter-takeover',
-            'price' => '99.00',
-            'duration_days' => 7,
-            'description' => 'Dedicated header slot in the subscriber newsletter and 7-day featured badge.',
-            'active' => true,
+            'attributes' => [
+                'name' => 'Momma Says Read',
+                'slug' => 'momma-says-read',
+                'price' => '25.00',
+                'duration_days' => 1,
+                'description' => "Monday-only Children's book showcase curated for parents, educators, and young readers.",
+                'active' => true,
+                'all_genres' => false,
+                'requires_free_book' => false,
+                'allowed_weekdays' => [1],
+                'cooldown_days' => 30,
+            ],
+            'genre_ids' => [$genres['childrens']->id],
         ],
         [
-            'name' => 'Full Launch Stack',
-            'slug' => 'full-launch-stack',
-            'price' => '199.00',
-            'duration_days' => 14,
-            'description' => 'Fourteen-day multi-channel showcase across homepage, catalog spotlight, and newsletter.',
-            'active' => true,
+            'attributes' => [
+                'name' => 'Perma Free',
+                'slug' => 'perma-free',
+                'price' => '15.00',
+                'duration_days' => 1,
+                'description' => 'Tuesday-only showcase for permanently free ($0.00) titles across all genres.',
+                'active' => true,
+                'all_genres' => true,
+                'requires_free_book' => true,
+                'allowed_weekdays' => [2],
+                'cooldown_days' => 30,
+            ],
+            'genre_ids' => [],
         ],
     ];
 
     $plans = [];
-    foreach ($definitions as $planData) {
-        $plans[$planData['slug']] = PromotionPlan::updateOrCreate(
+    foreach ($definitions as $definition) {
+        $planData = $definition['attributes'];
+        $plan = PromotionPlan::updateOrCreate(
             ['slug' => $planData['slug']],
             $planData
         );
+        $plan->genres()->sync($definition['genre_ids']);
+        $plans[$planData['slug']] = $plan;
     }
 
     return $plans;
@@ -132,19 +207,31 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
     $planSlugs = collect($plansResponse->json('data'))->pluck('slug')->all();
     expect($plansResponse->json('data'))->toHaveCount(4)
         ->and($planSlugs)->toContain(
-            'daily-feature-boost',
-            'weekend-spotlight',
-            'newsletter-takeover',
-            'full-launch-stack'
+            'pillowtalkbooks',
+            '13-horror-street',
+            'momma-says-read',
+            'perma-free'
         );
 
-    $weekendPlan = $plans['weekend-spotlight'];
+    $plansBySlug = collect($plansResponse->json('data'))->keyBy('slug');
+    expect($plansBySlug['pillowtalkbooks']['all_genres'])->toBeFalse()
+        ->and($plansBySlug['pillowtalkbooks']['requires_free_book'])->toBeFalse()
+        ->and($plansBySlug['pillowtalkbooks']['allowed_weekdays'])->toBeNull()
+        ->and($plansBySlug['pillowtalkbooks']['cooldown_days'])->toBe(30)
+        ->and(collect($plansBySlug['pillowtalkbooks']['allowed_genres'])->pluck('slug')->all())->toBe(['romance'])
+        ->and($plansBySlug['momma-says-read']['allowed_weekdays'])->toBe([1])
+        ->and($plansBySlug['perma-free']['all_genres'])->toBeTrue()
+        ->and($plansBySlug['perma-free']['requires_free_book'])->toBeTrue()
+        ->and($plansBySlug['perma-free']['allowed_weekdays'])->toBe([2])
+        ->and($plansBySlug['perma-free']['allowed_genres'])->toBe([]);
+
+    $romancePlan = $plans['pillowtalkbooks'];
     $today = CarbonImmutable::today();
 
     // Initiate checkout
     $checkoutResponse = $this->withToken($authorToken)->postJson('/api/author/checkout', [
         'book_token' => $book->public_token,
-        'plan_id' => $weekendPlan->id,
+        'plan_id' => $romancePlan->id,
         'promotion_date' => $today->toDateString(),
     ]);
 
@@ -154,10 +241,10 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
             'data' => [
                 'order' => [
                     'book_id' => $book->id,
-                    'plan_id' => $weekendPlan->id,
+                    'plan_id' => $romancePlan->id,
                     'promotion_date' => $today->toDateString(),
-                    'promotion_ends_at' => $today->addDays(3)->toDateString(),
-                    'amount' => '49.00',
+                    'promotion_ends_at' => $today->addDays(1)->toDateString(),
+                    'amount' => '19.00',
                     'status' => PromotionOrder::STATUS_PENDING,
                     'book' => [
                         'id' => $book->id,
@@ -180,15 +267,16 @@ test('author_can_list_four_plans_and_initiate_checkout_with_server_derived_amoun
     expect($orderId)->toBeInt()
         ->and($orderToken)->toMatch('/^[A-Za-z0-9]{24}$/')
         ->and($intentId)->toStartWith('pi_fake_')
-        ->and($clientSecret)->toContain($intentId);
+        ->and($clientSecret)->toContain($intentId)
+        ->and(PromotionOrder::findOrFail($orderId)->expires_at)->not->toBeNull();
 
     $createdIntents = $gateway->getCreatedIntents();
     expect($createdIntents)->toHaveCount(1)
-        ->and($createdIntents[0]['amount_cents'])->toBe(4900)
+        ->and($createdIntents[0]['amount_cents'])->toBe(1900)
         ->and($createdIntents[0]['currency'])->toBe('usd')
         ->and($createdIntents[0]['metadata']['order_id'])->toBe((string) $orderId)
         ->and($createdIntents[0]['metadata']['book_id'])->toBe((string) $book->id)
-        ->and($createdIntents[0]['metadata']['plan_id'])->toBe((string) $weekendPlan->id)
+        ->and($createdIntents[0]['metadata']['plan_id'])->toBe((string) $romancePlan->id)
         ->and($createdIntents[0]['metadata']['user_id'])->toBe((string) $author->id);
 
     // Author lists own promotions with zero N+1
@@ -230,13 +318,20 @@ test('client_supplied_amount_is_ignored_and_draft_book_is_blocked_with_422', fun
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $launchPlan = $plans['full-launch-stack'];
+    $genres = ensureCheckoutTestGenres();
+    $horrorPlan = $plans['13-horror-street'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Tamper Tester', 'tamper');
     $token = $author->createToken('test')->plainTextToken;
 
-    $publishedBook = createCheckoutTestBook($author, ['status' => Book::STATUS_PUBLISHED]);
-    $draftBook = createCheckoutTestBook($author, ['status' => Book::STATUS_DRAFT]);
+    $publishedBook = createCheckoutTestBook($author, [
+        'status' => Book::STATUS_PUBLISHED,
+        'genre_id' => $genres['horror']->id,
+    ]);
+    $draftBook = createCheckoutTestBook($author, [
+        'status' => Book::STATUS_DRAFT,
+        'genre_id' => $genres['horror']->id,
+    ]);
     $inactivePlan = PromotionPlan::create([
         'name' => 'Retired Plan',
         'slug' => 'retired-plan-'.uniqid('', true),
@@ -244,29 +339,30 @@ test('client_supplied_amount_is_ignored_and_draft_book_is_blocked_with_422', fun
         'description' => 'Inactive plan for testing.',
         'duration_days' => 2,
         'active' => false,
+        'all_genres' => true,
     ]);
 
     $today = CarbonImmutable::today()->toDateString();
 
-    // Tampered client amount is ignored; server derives $199.00 (19900 cents)
+    // Tampered client amount is ignored; server derives $29.00 (2900 cents)
     $response = $this->withToken($token)->postJson('/api/author/checkout', [
         'book_token' => $publishedBook->public_token,
-        'plan_id' => $launchPlan->id,
+        'plan_id' => $horrorPlan->id,
         'promotion_date' => $today,
         'amount' => '0.01',
     ]);
 
     $response->assertCreated()
-        ->assertJsonPath('data.order.amount', '199.00');
+        ->assertJsonPath('data.order.amount', '29.00');
 
     $orderId = $response->json('data.order.id');
-    expect((string) PromotionOrder::findOrFail($orderId)->amount)->toBe('199.00')
-        ->and($gateway->getCreatedIntents()[0]['amount_cents'])->toBe(19900);
+    expect((string) PromotionOrder::findOrFail($orderId)->amount)->toBe('29.00')
+        ->and($gateway->getCreatedIntents()[0]['amount_cents'])->toBe(2900);
 
     // Draft book is blocked with 422
     $this->withToken($token)->postJson('/api/author/checkout', [
         'book_token' => $draftBook->public_token,
-        'plan_id' => $launchPlan->id,
+        'plan_id' => $horrorPlan->id,
         'promotion_date' => $today,
     ])
         ->assertStatus(422)
@@ -291,7 +387,7 @@ test('author_cannot_checkout_for_another_authors_book_or_confirm_another_authors
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['daily-feature-boost'];
+    $plan = $plans['pillowtalkbooks'];
 
     $owner = createCheckoutTestUser(User::ROLE_AUTHOR, 'Owner Author', 'owner-idor');
     $intruder = createCheckoutTestUser(User::ROLE_AUTHOR, 'Intruder Author', 'intruder-idor');
@@ -336,7 +432,7 @@ test('past_promotion_date_is_rejected', function () {
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['daily-feature-boost'];
+    $plan = $plans['pillowtalkbooks'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Date Tester', 'past-date');
     $book = createCheckoutTestBook($author);
@@ -360,7 +456,7 @@ test('confirm_endpoint_verifies_intent_with_gateway_and_is_idempotent', function
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['weekend-spotlight'];
+    $plan = $plans['pillowtalkbooks'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Confirm Author', 'confirm-flow');
     $book = createCheckoutTestBook($author, ['title' => 'Promoted After Confirm']);
@@ -431,7 +527,7 @@ test('stripe_webhook_rejects_invalid_signature_with_400_and_marks_paid_idempoten
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['daily-feature-boost'];
+    $plan = $plans['pillowtalkbooks'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Webhook Author', 'webhook-flow');
     $bookOne = createCheckoutTestBook($author, ['title' => 'Webhook Success Book']);
@@ -602,7 +698,7 @@ test('confirm_promotion_order_checks_gateway_outside_database_transaction_and_sh
     $this->app->instance(PaymentGatewayInterface::class, $spyGateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['daily-feature-boost'];
+    $plan = $plans['pillowtalkbooks'];
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Lock Order Author', 'lock-order');
     $book = createCheckoutTestBook($author, ['title' => 'Lock-Free Gateway Book']);
     $token = $author->createToken('test')->plainTextToken;
@@ -640,7 +736,7 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['weekend-spotlight'];
+    $plan = $plans['pillowtalkbooks'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Queue Receipt Author', 'queue-receipt');
     $bookOne = createCheckoutTestBook($author, ['title' => 'Confirm Receipt Book']);
@@ -664,7 +760,7 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
         'book_id' => $bookTwo->id,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today(),
-        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'promotion_ends_at' => CarbonImmutable::today()->addDay(),
         'amount' => $plan->price,
         'status' => PromotionOrder::STATUS_PENDING,
         'stripe_payment_intent_id' => 'pi_webhook_receipt_'.uniqid('', true),
@@ -675,7 +771,7 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
         'book_id' => $bookThree->id,
         'plan_id' => $plan->id,
         'promotion_date' => CarbonImmutable::today(),
-        'promotion_ends_at' => CarbonImmutable::today()->addDays(3),
+        'promotion_ends_at' => CarbonImmutable::today()->addDay(),
         'amount' => $plan->price,
         'status' => PromotionOrder::STATUS_PENDING,
         'stripe_payment_intent_id' => 'pi_failed_receipt_'.uniqid('', true),
@@ -744,12 +840,16 @@ test('confirm_and_webhook_dispatch_queued_receipt_job_once_only_on_paid_transiti
 
 test('send_promotion_confirmed_email_job_sends_brevo_receipt_and_skips_placeholder_in_testing_but_throws_in_production', function () {
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['weekend-spotlight'];
+    $plan = $plans['13-horror-street'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Receipt Recipient', 'receipt-recipient');
-    $book = createCheckoutTestBook($author, ['title' => 'Midnight Meridian']);
+    $genres = ensureCheckoutTestGenres();
+    $book = createCheckoutTestBook($author, [
+        'title' => 'Midnight Meridian',
+        'genre_id' => $genres['horror']->id,
+    ]);
     $start = CarbonImmutable::today();
-    $end = $start->addDays(3);
+    $end = $start->addDay();
 
     $order = PromotionOrder::create([
         'user_id' => $author->id,
@@ -813,11 +913,11 @@ test('send_promotion_confirmed_email_job_sends_brevo_receipt_and_skips_placehold
             && str_contains((string) ($payload['subject'] ?? ''), 'Midnight Meridian')
             && str_contains($html, $book->title)
             && str_contains($html, $plan->name)
-            && str_contains($html, '$49.00')
+            && str_contains($html, '$29.00')
             && str_contains($html, $start->toDateString())
             && str_contains($html, $end->toDateString())
             && str_contains($text, $book->title)
-            && str_contains($text, '$49.00');
+            && str_contains($text, '$29.00');
     });
 
     // 4. Upstream Brevo 500 throws BrevoDeliveryException so queue retries
@@ -829,7 +929,7 @@ test('checkout_rejects_legacy_book_id_only_payload_and_non_token_formats_with_42
     $this->app->instance(PaymentGatewayInterface::class, $gateway);
 
     $plans = ensureFourPromotionPlans();
-    $plan = $plans['daily-feature-boost'];
+    $plan = $plans['pillowtalkbooks'];
 
     $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Legacy Payload Author', 'legacy-checkout');
     $book = createCheckoutTestBook($author, ['status' => Book::STATUS_PUBLISHED]);
@@ -860,4 +960,404 @@ test('checkout_rejects_legacy_book_id_only_payload_and_non_token_formats_with_42
 
     expect(PromotionOrder::where('book_id', $book->id)->count())->toBe(0)
         ->and($gateway->getCreatedIntents())->toHaveCount(0);
+});
+
+test('eligibility endpoint returns server_today, plan rules evaluation, and paid-only blocked_windows', function () {
+    $plans = ensureFourPromotionPlans();
+    $genres = ensureCheckoutTestGenres();
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Eligibility Author', 'elig-endpoint');
+    $otherAuthor = createCheckoutTestUser(User::ROLE_AUTHOR, 'Other Author', 'elig-other');
+    $admin = createCheckoutTestUser(User::ROLE_ADMIN, 'Admin User', 'elig-admin');
+
+    $paidRomanceBook = createCheckoutTestBook($author, [
+        'title' => 'Paid Romance',
+        'genre_id' => $genres['romance']->id,
+        'price' => '14.99',
+    ]);
+    $freeChildrensBook = createCheckoutTestBook($author, [
+        'title' => 'Free Kids Story',
+        'genre_id' => $genres['childrens']->id,
+        'price' => '0.00',
+    ]);
+
+    $today = CarbonImmutable::today();
+    $paidDate = $today->addDays(10);
+    $abandonedDate = $today->addDays(20);
+
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $paidRomanceBook->id,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $paidDate,
+        'promotion_ends_at' => $paidDate->addDay(),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_elig_paid_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $paidRomanceBook->id,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $abandonedDate,
+        'promotion_ends_at' => $abandonedDate->addDay(),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_elig_pend_'.uniqid('', true),
+        'expires_at' => now()->addMinutes(20),
+    ]);
+
+    $authorToken = $author->createToken('test')->plainTextToken;
+    $otherToken = $otherAuthor->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    $this->getJson("/api/author/books/{$paidRomanceBook->public_token}/promotion-eligibility")->assertStatus(401);
+    $this->withToken($adminToken)->getJson("/api/author/books/{$paidRomanceBook->public_token}/promotion-eligibility")->assertStatus(403);
+    $this->withToken($otherToken)->getJson("/api/author/books/{$paidRomanceBook->public_token}/promotion-eligibility")->assertStatus(403);
+    $this->withToken($authorToken)->getJson("/api/author/books/{$paidRomanceBook->id}/promotion-eligibility")->assertStatus(404);
+
+    $this->app['auth']->forgetGuards();
+
+    $romanceRes = $this->withToken($authorToken)
+        ->getJson("/api/author/books/{$paidRomanceBook->public_token}/promotion-eligibility")
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'error' => null,
+            'meta' => null,
+        ]);
+
+    expect($romanceRes->json('data.server_today'))->toBe($today->toDateString())
+        ->and($romanceRes->json('data.book.public_token'))->toBe($paidRomanceBook->public_token);
+
+    $romancePlans = collect($romanceRes->json('data.plans'))->keyBy('slug');
+    expect($romancePlans['pillowtalkbooks']['eligible'])->toBeTrue()
+        ->and($romancePlans['pillowtalkbooks']['ineligible_reason'])->toBeNull()
+        ->and($romancePlans['13-horror-street']['eligible'])->toBeFalse()
+        ->and($romancePlans['13-horror-street']['ineligible_reason'])->toContain('genre')
+        ->and($romancePlans['momma-says-read']['eligible'])->toBeFalse()
+        ->and($romancePlans['momma-says-read']['ineligible_reason'])->toContain('genre')
+        ->and($romancePlans['perma-free']['eligible'])->toBeFalse()
+        ->and($romancePlans['perma-free']['ineligible_reason'])->toContain('$0.00');
+
+    $blockedWindows = $romanceRes->json('data.blocked_windows');
+    expect($blockedWindows)->toHaveCount(1)
+        ->and($blockedWindows[0]['start_date'])->toBe($paidDate->subDays(29)->toDateString())
+        ->and($blockedWindows[0]['end_date'])->toBe($paidDate->addDays(29)->toDateString())
+        ->and($blockedWindows[0]['source_promotion_date'])->toBe($paidDate->toDateString())
+        ->and($blockedWindows[0]['plan_name'])->toBe('Pillowtalkbooks');
+
+    $kidsRes = $this->withToken($authorToken)
+        ->getJson("/api/author/books/{$freeChildrensBook->public_token}/promotion-eligibility")
+        ->assertOk();
+
+    $kidsPlans = collect($kidsRes->json('data.plans'))->keyBy('slug');
+    expect($kidsPlans['pillowtalkbooks']['eligible'])->toBeFalse()
+        ->and($kidsPlans['13-horror-street']['eligible'])->toBeFalse()
+        ->and($kidsPlans['momma-says-read']['eligible'])->toBeTrue()
+        ->and($kidsPlans['momma-says-read']['ineligible_reason'])->toBeNull()
+        ->and($kidsPlans['perma-free']['eligible'])->toBeTrue()
+        ->and($kidsPlans['perma-free']['ineligible_reason'])->toBeNull()
+        ->and($kidsRes->json('data.blocked_windows'))->toBe([]);
+});
+
+test('checkout enforces genre, free book price, weekdays, strict date format, and cross-package 30 day cooldown', function () {
+    $gateway = new FakePaymentGateway;
+    $gateway->setDefaultStatus('requires_payment_method');
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $plans = ensureFourPromotionPlans();
+    $genres = ensureCheckoutTestGenres();
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Rules Author', 'rules-checkout');
+    $token = $author->createToken('test')->plainTextToken;
+
+    $paidRomance = createCheckoutTestBook($author, [
+        'genre_id' => $genres['romance']->id,
+        'price' => '12.99',
+    ]);
+    $paidChildrens = createCheckoutTestBook($author, [
+        'genre_id' => $genres['childrens']->id,
+        'price' => '4.99',
+    ]);
+    $freeChildrens = createCheckoutTestBook($author, [
+        'genre_id' => $genres['childrens']->id,
+        'price' => '0.00',
+    ]);
+    $secondFreeChildrens = createCheckoutTestBook($author, [
+        'genre_id' => $genres['childrens']->id,
+        'price' => '0.00',
+    ]);
+
+    $monday = CarbonImmutable::today()->addDays(40)->next(CarbonImmutable::MONDAY);
+    $tuesday = $monday->addDay();
+    $wednesday = $monday->addDays(2);
+
+    // 1. Genre mismatch -> 422 on plan_id
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $paidRomance->public_token,
+        'plan_id' => $plans['13-horror-street']->id,
+        'promotion_date' => $monday->toDateString(),
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['plan_id']]);
+
+    // 2. Non-free book on Perma Free -> 422 on plan_id
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $paidChildrens->public_token,
+        'plan_id' => $plans['perma-free']->id,
+        'promotion_date' => $tuesday->toDateString(),
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['plan_id']]);
+
+    // 3. Wrong weekday on Momma Says Read (Tuesday instead of Monday) & Perma Free (Wednesday instead of Tuesday)
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $freeChildrens->public_token,
+        'plan_id' => $plans['momma-says-read']->id,
+        'promotion_date' => $tuesday->toDateString(),
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['promotion_date']]);
+
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $freeChildrens->public_token,
+        'plan_id' => $plans['perma-free']->id,
+        'promotion_date' => $wednesday->toDateString(),
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['promotion_date']]);
+
+    // 4. Invalid calendar dates & malformed timestamps -> 422 on promotion_date
+    foreach (['2026-02-30', 'not-a-date', '2026-12-20T00:00:00Z'] as $badDate) {
+        $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $paidRomance->public_token,
+            'plan_id' => $plans['pillowtalkbooks']->id,
+            'promotion_date' => $badDate,
+        ])
+            ->assertStatus(422)
+            ->assertJsonStructure(['errors' => ['promotion_date']]);
+    }
+
+    // 5. Cross-package 30-day cooldown enforcement (paid Momma Says Read on $monday blocks Perma Free within +/-29 days)
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $freeChildrens->id,
+        'plan_id' => $plans['momma-says-read']->id,
+        'promotion_date' => $monday,
+        'promotion_ends_at' => $monday->addDay(),
+        'amount' => '25.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_cooldown_src_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    foreach ([
+        $monday->subDays(27), // Tuesday, -27 days
+        $tuesday,             // Tuesday, +1 day
+        $monday->addDays(29), // Tuesday, +29 days
+    ] as $blockedTuesday) {
+        $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $freeChildrens->public_token,
+            'plan_id' => $plans['perma-free']->id,
+            'promotion_date' => $blockedTuesday->toDateString(),
+        ])
+            ->assertStatus(422)
+            ->assertJsonStructure(['errors' => ['promotion_date']]);
+    }
+
+    // Day +36 (Tuesday) succeeds on same book, and another book by same author succeeds on $tuesday
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $freeChildrens->public_token,
+        'plan_id' => $plans['perma-free']->id,
+        'promotion_date' => $monday->addDays(36)->toDateString(),
+    ])->assertCreated();
+
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $secondFreeChildrens->public_token,
+        'plan_id' => $plans['perma-free']->id,
+        'promotion_date' => $tuesday->toDateString(),
+    ])->assertCreated();
+});
+
+test('option b checkout supersession cancels prior unpaid pending order and marks it failed', function () {
+    $gateway = new FakePaymentGateway;
+    $gateway->setDefaultStatus('requires_payment_method');
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $plans = ensureFourPromotionPlans();
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Option B Author', 'option-b');
+    $book = createCheckoutTestBook($author, ['title' => 'Option B Romance']);
+    $token = $author->createToken('test')->plainTextToken;
+
+    $firstDate = CarbonImmutable::today()->addDays(5)->toDateString();
+    $secondDate = CarbonImmutable::today()->addDays(8)->toDateString();
+
+    $firstRes = $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $book->public_token,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $firstDate,
+    ])->assertCreated();
+
+    $firstOrderId = $firstRes->json('data.order.id');
+    $firstIntentId = $firstRes->json('data.order.stripe_payment_intent_id');
+
+    $secondRes = $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $book->public_token,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $secondDate,
+    ])->assertCreated();
+
+    $secondOrderId = $secondRes->json('data.order.id');
+    $secondIntentId = $secondRes->json('data.order.stripe_payment_intent_id');
+
+    expect($secondOrderId)->not->toBe($firstOrderId)
+        ->and($secondIntentId)->not->toBe($firstIntentId)
+        ->and($gateway->getCancelledIntents())->toContain($firstIntentId)
+        ->and($gateway->retrievePaymentIntentStatus($firstIntentId))->toBe('canceled')
+        ->and(PromotionOrder::findOrFail($firstOrderId)->status)->toBe(PromotionOrder::STATUS_FAILED)
+        ->and(PromotionOrder::findOrFail($secondOrderId)->status)->toBe(PromotionOrder::STATUS_PENDING);
+});
+
+test('stripe succeeded race guard promotes pending order to paid on duplicate checkout or cancel', function () {
+    Queue::fake();
+
+    $gateway = new FakePaymentGateway;
+    $gateway->setDefaultStatus('requires_payment_method');
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $plans = ensureFourPromotionPlans();
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Race Guard Author', 'race-guard');
+    $bookOne = createCheckoutTestBook($author, ['title' => 'Checkout Race Book']);
+    $bookTwo = createCheckoutTestBook($author, ['title' => 'Cancel Race Book']);
+    $token = $author->createToken('test')->plainTextToken;
+
+    $today = CarbonImmutable::today();
+
+    // 1. Checkout race: prior pending order already succeeded on Stripe -> promote to paid and reject duplicate checkout (422)
+    $firstRes = $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $bookOne->public_token,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $today->toDateString(),
+    ])->assertCreated();
+
+    $firstOrderId = $firstRes->json('data.order.id');
+    $firstIntentId = $firstRes->json('data.order.stripe_payment_intent_id');
+    $gateway->setIntentStatus($firstIntentId, 'succeeded');
+
+    $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $bookOne->public_token,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $today->addDays(3)->toDateString(),
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['promotion_date']]);
+
+    $promotedOrderOne = PromotionOrder::findOrFail($firstOrderId);
+    expect($promotedOrderOne->status)->toBe(PromotionOrder::STATUS_PAID)
+        ->and($promotedOrderOne->paid_at)->not->toBeNull()
+        ->and($gateway->getCancelledIntents())->not->toContain($firstIntentId);
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 1);
+
+    // 2. Cancel race: pending order already succeeded on Stripe -> promote to paid and return 409 Conflict
+    $secondRes = $this->withToken($token)->postJson('/api/author/checkout', [
+        'book_token' => $bookTwo->public_token,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => $today->toDateString(),
+    ])->assertCreated();
+
+    $secondOrderId = $secondRes->json('data.order.id');
+    $secondOrderToken = $secondRes->json('data.order.public_token');
+    $secondIntentId = $secondRes->json('data.order.stripe_payment_intent_id');
+    $gateway->setIntentStatus($secondIntentId, 'succeeded');
+
+    $this->withToken($token)->postJson("/api/author/orders/{$secondOrderToken}/cancel")
+        ->assertStatus(409)
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+        ]);
+
+    $promotedOrderTwo = PromotionOrder::findOrFail($secondOrderId);
+    expect($promotedOrderTwo->status)->toBe(PromotionOrder::STATUS_PAID)
+        ->and($promotedOrderTwo->paid_at)->not->toBeNull()
+        ->and($gateway->getCancelledIntents())->not->toContain($secondIntentId);
+
+    Queue::assertPushed(SendPromotionConfirmedEmailJob::class, 2);
+});
+
+test('cancel endpoint marks unpaid pending order failed and rejects paid orders with 409', function () {
+    $gateway = new FakePaymentGateway;
+    $gateway->setDefaultStatus('requires_payment_method');
+    $this->app->instance(PaymentGatewayInterface::class, $gateway);
+
+    $plans = ensureFourPromotionPlans();
+    $author = createCheckoutTestUser(User::ROLE_AUTHOR, 'Cancel Author', 'cancel-author');
+    $otherAuthor = createCheckoutTestUser(User::ROLE_AUTHOR, 'Cancel Intruder', 'cancel-intruder');
+    $admin = createCheckoutTestUser(User::ROLE_ADMIN, 'Cancel Admin', 'cancel-admin');
+
+    $bookOne = createCheckoutTestBook($author, ['title' => 'Cancellable Book']);
+    $bookTwo = createCheckoutTestBook($author, ['title' => 'Paid Uncancellable Book']);
+    $authorToken = $author->createToken('test')->plainTextToken;
+    $otherToken = $otherAuthor->createToken('test')->plainTextToken;
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    $checkoutRes = $this->withToken($authorToken)->postJson('/api/author/checkout', [
+        'book_token' => $bookOne->public_token,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => CarbonImmutable::today()->toDateString(),
+    ])->assertCreated();
+
+    $orderId = $checkoutRes->json('data.order.id');
+    $orderToken = $checkoutRes->json('data.order.public_token');
+    $intentId = $checkoutRes->json('data.order.stripe_payment_intent_id');
+
+    $this->flushHeaders();
+    $this->app['auth']->forgetGuards();
+    $this->postJson("/api/author/orders/{$orderToken}/cancel")->assertStatus(401);
+    $this->withToken($adminToken)->postJson("/api/author/orders/{$orderToken}/cancel")->assertStatus(403);
+    $this->app['auth']->forgetGuards();
+    $this->withToken($otherToken)->postJson("/api/author/orders/{$orderToken}/cancel")->assertStatus(403);
+    $this->app['auth']->forgetGuards();
+    $this->withToken($authorToken)->postJson("/api/author/orders/{$orderId}/cancel")->assertStatus(404);
+
+    $this->app['auth']->forgetGuards();
+
+    $cancelRes = $this->withToken($authorToken)->postJson("/api/author/orders/{$orderToken}/cancel");
+    $cancelRes->assertOk()
+        ->assertJson([
+            'success' => true,
+            'data' => [
+                'id' => $orderId,
+                'public_token' => $orderToken,
+                'status' => PromotionOrder::STATUS_FAILED,
+            ],
+            'error' => null,
+        ]);
+
+    expect(PromotionOrder::findOrFail($orderId)->status)->toBe(PromotionOrder::STATUS_FAILED)
+        ->and($gateway->getCancelledIntents())->toContain($intentId)
+        ->and($gateway->retrievePaymentIntentStatus($intentId))->toBe('canceled');
+
+    $paidOrder = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $bookTwo->id,
+        'plan_id' => $plans['pillowtalkbooks']->id,
+        'promotion_date' => CarbonImmutable::today(),
+        'promotion_ends_at' => CarbonImmutable::today()->addDay(),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_already_paid_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    $this->withToken($authorToken)->postJson("/api/author/orders/{$paidOrder->public_token}/cancel")
+        ->assertStatus(409)
+        ->assertJson([
+            'success' => false,
+            'data' => null,
+        ]);
+
+    expect($paidOrder->fresh()->status)->toBe(PromotionOrder::STATUS_PAID);
 });

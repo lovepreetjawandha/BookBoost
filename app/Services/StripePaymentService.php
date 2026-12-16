@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Services\Contracts\PaymentGatewayInterface;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\StripeClient;
 use Stripe\Webhook;
 
@@ -45,6 +46,25 @@ class StripePaymentService implements PaymentGatewayInterface
         $intent = $this->client()->paymentIntents->retrieve($intentId);
 
         return (string) $intent->status;
+    }
+
+    /**
+     * Cancel an uncaptured Stripe PaymentIntent, ignoring already-canceled state errors.
+     */
+    public function cancelPaymentIntent(string $intentId): void
+    {
+        try {
+            $this->client()->paymentIntents->cancel($intentId);
+        } catch (InvalidRequestException $e) {
+            if ($e->getStripeCode() === 'payment_intent_unexpected_state') {
+                $status = $e->getError()?->payment_intent?->status ?? $this->retrievePaymentIntentStatus($intentId);
+                if ($status === 'canceled') {
+                    return;
+                }
+            }
+
+            throw $e;
+        }
     }
 
     /**

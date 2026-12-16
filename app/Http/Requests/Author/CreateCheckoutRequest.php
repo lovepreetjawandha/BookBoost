@@ -41,7 +41,7 @@ class CreateCheckoutRequest extends FormRequest
         return [
             'book_token' => ['bail', 'required', 'string', 'regex:/^[A-Za-z0-9]{24}$/', 'exists:books,public_token'],
             'plan_id' => ['required', 'integer', 'exists:promotion_plans,id'],
-            'promotion_date' => ['required', 'date', 'after_or_equal:today'],
+            'promotion_date' => ['required', 'string', 'date_format:Y-m-d'],
         ];
     }
 }
