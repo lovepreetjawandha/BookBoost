@@ -38,4 +38,20 @@ return [
         'pending_checkout_ttl_minutes' => (int) env('PENDING_CHECKOUT_TTL_MINUTES', 30),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Daily Promotional Email Campaign Configuration
+    |--------------------------------------------------------------------------
+    */
+
+    'campaigns' => [
+        'queue' => env('CAMPAIGN_QUEUE', 'campaigns'),
+        'timezone' => env('CAMPAIGN_TIMEZONE', 'UTC'),
+        'schedule_time' => env('CAMPAIGN_SCHEDULE_TIME', '00:00'),
+        'chunk_size' => (int) env('CAMPAIGN_CHUNK_SIZE', 250),
+        'rate_limit_per_second' => (int) env('CAMPAIGN_RATE_LIMIT_PER_SEC', 20),
+        'rate_limit_throttle_enabled' => (bool) env('CAMPAIGN_THROTTLE_ENABLED', true),
+        'default_test_limit' => (int) env('CAMPAIGN_DEFAULT_TEST_LIMIT', 10),
+    ],
+
 ];

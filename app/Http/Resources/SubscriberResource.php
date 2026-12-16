@@ -23,7 +23,10 @@ class SubscriberResource extends JsonResource
         return [
             'id' => $this->id,
             'email' => $this->email,
+            'status' => $this->status,
             'subscribed_at' => $this->subscribed_at?->toISOString(),
+            'unsubscribed_at' => $this->unsubscribed_at?->toISOString(),
+            'bounced_at' => $this->bounced_at?->toISOString(),
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

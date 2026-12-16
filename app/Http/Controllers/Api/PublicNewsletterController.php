@@ -23,6 +23,20 @@ class PublicNewsletterController extends Controller
 
         $existing = NewsletterSubscriber::where('email', $email)->first();
         if ($existing) {
+            if ($existing->status === NewsletterSubscriber::STATUS_UNSUBSCRIBED) {
+                $existing->status = NewsletterSubscriber::STATUS_SUBSCRIBED;
+                $existing->unsubscribed_at = null;
+                $existing->subscribed_at = now();
+                $existing->save();
+
+                return ApiResponse::successResponse([
+                    'subscribed' => true,
+                    'already_subscribed' => false,
+                    'email' => $existing->email,
+                    'message' => 'Thank you for subscribing to the BookBoost newsletter.',
+                ]);
+            }
+
             return ApiResponse::successResponse([
                 'subscribed' => true,
                 'already_subscribed' => true,
