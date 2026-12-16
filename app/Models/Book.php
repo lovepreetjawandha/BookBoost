@@ -25,6 +25,7 @@ class Book extends Model
      */
     protected $fillable = [
         'user_id',
+        'genre_id',
         'title',
         'description',
         'cover_image',
@@ -56,6 +57,14 @@ class Book extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /**
+     * @return BelongsTo<Genre, $this>
+     */
+    public function genre(): BelongsTo
+    {
+        return $this->belongsTo(Genre::class);
     }
 
     /**

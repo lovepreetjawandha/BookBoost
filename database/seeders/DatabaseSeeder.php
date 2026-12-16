@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Book;
+use App\Models\Genre;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
@@ -42,10 +43,42 @@ class DatabaseSeeder extends Seeder
             role: User::ROLE_AUTHOR,
         );
 
-        $plans = $this->seedPromotionPlans();
-        $books = $this->seedBooks($elena, $marcus);
+        $genres = $this->seedGenres();
+        $plans = $this->seedPromotionPlans($genres);
+        $books = $this->seedBooks($elena, $marcus, $genres);
 
         $this->seedActivePromotions($books, $plans);
+    }
+
+    /**
+     * @return array<string, Genre>
+     */
+    private function seedGenres(): array
+    {
+        $definitions = [
+            ['name' => 'Romance', 'slug' => 'romance'],
+            ['name' => 'Horror', 'slug' => 'horror'],
+            ['name' => "Children's", 'slug' => 'childrens'],
+            ['name' => 'Fantasy', 'slug' => 'fantasy'],
+            ['name' => 'Mystery', 'slug' => 'mystery'],
+            ['name' => 'Thriller', 'slug' => 'thriller'],
+            ['name' => 'Sci-Fi', 'slug' => 'sci-fi'],
+            ['name' => 'Literary Fiction', 'slug' => 'literary-fiction'],
+            ['name' => 'Non-Fiction', 'slug' => 'non-fiction'],
+        ];
+
+        $genres = [];
+        foreach ($definitions as $genreData) {
+            $genres[$genreData['slug']] = Genre::updateOrCreate(
+                ['slug' => $genreData['slug']],
+                [
+                    'name' => $genreData['name'],
+                    'active' => true,
+                ]
+            );
+        }
+
+        return $genres;
     }
 
     private function seedUser(string $name, string $email, string $password, string $role): User
@@ -61,64 +94,109 @@ class DatabaseSeeder extends Seeder
     }
 
     /**
+     * @param  array<string, Genre>  $genres
      * @return array<string, PromotionPlan>
      */
-    private function seedPromotionPlans(): array
+    private function seedPromotionPlans(array $genres): array
     {
+        $canonicalSlugs = [
+            'pillowtalkbooks',
+            '13-horror-street',
+            'momma-says-read',
+            'perma-free',
+        ];
+
+        PromotionPlan::query()
+            ->whereNotIn('slug', $canonicalSlugs)
+            ->update(['active' => false]);
+
         $definitions = [
             [
-                'name' => 'Daily Feature Boost',
-                'slug' => 'daily-feature-boost',
-                'price' => '19.00',
-                'duration_days' => 1,
-                'description' => 'Highlighted placement in the daily reader digest and homepage featured row.',
-                'active' => true,
+                'attributes' => [
+                    'name' => 'Pillowtalkbooks',
+                    'slug' => 'pillowtalkbooks',
+                    'price' => '19.00',
+                    'duration_days' => 1,
+                    'description' => 'Single-day Romance spotlight featured across our Romance reader digest and homepage showcase.',
+                    'active' => true,
+                    'all_genres' => false,
+                    'requires_free_book' => false,
+                    'allowed_weekdays' => null,
+                    'cooldown_days' => 30,
+                ],
+                'genre_ids' => [$genres['romance']->id],
             ],
             [
-                'name' => 'Weekend Spotlight',
-                'slug' => 'weekend-spotlight',
-                'price' => '49.00',
-                'duration_days' => 3,
-                'description' => 'Three-day homepage spotlight plus priority placement on the Books directory.',
-                'active' => true,
+                'attributes' => [
+                    'name' => '13 Horror Street',
+                    'slug' => '13-horror-street',
+                    'price' => '29.00',
+                    'duration_days' => 1,
+                    'description' => 'Single-day Horror feature placing chilling reads in front of dedicated horror subscribers.',
+                    'active' => true,
+                    'all_genres' => false,
+                    'requires_free_book' => false,
+                    'allowed_weekdays' => null,
+                    'cooldown_days' => 30,
+                ],
+                'genre_ids' => [$genres['horror']->id],
             ],
             [
-                'name' => 'Newsletter Takeover',
-                'slug' => 'newsletter-takeover',
-                'price' => '99.00',
-                'duration_days' => 7,
-                'description' => 'Dedicated header slot in the subscriber newsletter and 7-day featured badge.',
-                'active' => true,
+                'attributes' => [
+                    'name' => 'Momma Says Read',
+                    'slug' => 'momma-says-read',
+                    'price' => '25.00',
+                    'duration_days' => 1,
+                    'description' => "Monday-only Children's book showcase curated for parents, educators, and young readers.",
+                    'active' => true,
+                    'all_genres' => false,
+                    'requires_free_book' => false,
+                    'allowed_weekdays' => [1],
+                    'cooldown_days' => 30,
+                ],
+                'genre_ids' => [$genres['childrens']->id],
             ],
             [
-                'name' => 'Full Launch Stack',
-                'slug' => 'full-launch-stack',
-                'price' => '199.00',
-                'duration_days' => 14,
-                'description' => 'Fourteen-day multi-channel showcase across homepage, catalog spotlight, and newsletter.',
-                'active' => true,
+                'attributes' => [
+                    'name' => 'Perma Free',
+                    'slug' => 'perma-free',
+                    'price' => '15.00',
+                    'duration_days' => 1,
+                    'description' => 'Tuesday-only showcase for permanently free ($0.00) titles across all genres.',
+                    'active' => true,
+                    'all_genres' => true,
+                    'requires_free_book' => true,
+                    'allowed_weekdays' => [2],
+                    'cooldown_days' => 30,
+                ],
+                'genre_ids' => [],
             ],
         ];
 
         $plans = [];
-        foreach ($definitions as $planData) {
-            $plans[$planData['slug']] = PromotionPlan::updateOrCreate(
+        foreach ($definitions as $definition) {
+            $planData = $definition['attributes'];
+            $plan = PromotionPlan::updateOrCreate(
                 ['slug' => $planData['slug']],
                 $planData
             );
+            $plan->genres()->sync($definition['genre_ids']);
+            $plans[$planData['slug']] = $plan;
         }
 
         return $plans;
     }
 
     /**
+     * @param  array<string, Genre>  $genres
      * @return list<Book>
      */
-    private function seedBooks(User $elena, User $marcus): array
+    private function seedBooks(User $elena, User $marcus, array $genres): array
     {
         $catalog = [
             [
                 'author' => $elena,
+                'genre' => $genres['romance'],
                 'title' => 'The Quiet Cartographer',
                 'description' => 'An intimate literary mystery following an archivist who discovers an unmapped coastal town tucked inside nineteenth-century maritime ledgers.',
                 'price' => '14.99',
@@ -127,6 +205,7 @@ class DatabaseSeeder extends Seeder
             ],
             [
                 'author' => $elena,
+                'genre' => $genres['non-fiction'],
                 'title' => 'Glasshouse Almanac',
                 'description' => 'Seasonal essays and botanical field notes on restoring forgotten winter conservatories across northern river towns.',
                 'price' => '12.50',
@@ -135,6 +214,7 @@ class DatabaseSeeder extends Seeder
             ],
             [
                 'author' => $elena,
+                'genre' => $genres['childrens'],
                 'title' => 'Letters from Meridian Station',
                 'description' => 'Two telegraph operators separated by an alpine pass exchange coded dispatches over one pivotal winter.',
                 'price' => '11.99',
@@ -143,6 +223,7 @@ class DatabaseSeeder extends Seeder
             ],
             [
                 'author' => $marcus,
+                'genre' => $genres['horror'],
                 'title' => 'Ledger of Salt and Tide',
                 'description' => 'A sweeping maritime thriller tracking a salvage crew racing against shifting currents to recover a lost merchant manifest.',
                 'price' => '16.99',
@@ -151,6 +232,7 @@ class DatabaseSeeder extends Seeder
             ],
             [
                 'author' => $marcus,
+                'genre' => $genres['fantasy'],
                 'title' => 'Clockwork at Copper Hill',
                 'description' => 'A horologist returns to his family foundry to repair an astronomical tower clock before the solstice eclipse.',
                 'price' => '13.49',
@@ -159,9 +241,10 @@ class DatabaseSeeder extends Seeder
             ],
             [
                 'author' => $marcus,
+                'genre' => $genres['literary-fiction'],
                 'title' => 'Notes on Small Harbors',
                 'description' => 'Short fiction set along working docks, ferry landings, and late-night bookshops where travelers cross paths.',
-                'price' => '9.99',
+                'price' => '0.00',
                 'cover_image' => 'covers/seed-book-6.png',
                 'palette' => ['bg' => [17, 24, 39], 'accent' => [15, 118, 110]],
             ],
@@ -183,6 +266,7 @@ class DatabaseSeeder extends Seeder
                     'title' => $entry['title'],
                 ],
                 [
+                    'genre_id' => $entry['genre']->id,
                     'description' => $entry['description'],
                     'cover_image' => $entry['cover_image'],
                     'price' => $entry['price'],
@@ -202,20 +286,20 @@ class DatabaseSeeder extends Seeder
     {
         $today = CarbonImmutable::today();
 
-        $weekendPlan = $plans['weekend-spotlight'];
-        $launchPlan = $plans['full-launch-stack'];
+        $romancePlan = $plans['pillowtalkbooks'];
+        $horrorPlan = $plans['13-horror-street'];
 
         $seedOrders = [
             [
                 'stripe_payment_intent_id' => 'pi_seed_bookboost_001',
                 'book' => $books[0],
-                'plan' => $weekendPlan,
+                'plan' => $romancePlan,
                 'paid_at' => now()->subHours(2),
             ],
             [
                 'stripe_payment_intent_id' => 'pi_seed_bookboost_002',
                 'book' => $books[3],
-                'plan' => $launchPlan,
+                'plan' => $horrorPlan,
                 'paid_at' => now()->subHour(),
             ],
         ];

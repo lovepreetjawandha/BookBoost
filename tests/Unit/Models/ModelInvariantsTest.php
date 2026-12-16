@@ -3,11 +3,13 @@
 use App\Models\AdminActionLog;
 use App\Models\Book;
 use App\Models\ContactInquiry;
+use App\Models\Genre;
 use App\Models\NewsletterSubscriber;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
@@ -228,7 +230,164 @@ test('promotion_orders table defines the required composite indexes', function (
 
     expect($indexes)
         ->toContain(['status', 'promotion_date', 'promotion_ends_at'])
-        ->toContain(['book_id', 'status', 'promotion_ends_at']);
+        ->toContain(['book_id', 'status', 'promotion_ends_at'])
+        ->toContain(['book_id', 'status', 'promotion_date']);
+});
+
+test('genre model persists active state, excludes inactive in active scope, and relates to books', function () {
+    $author = createUserWithRole('author', 'genre-author');
+
+    $romance = Genre::firstOrCreate(
+        ['slug' => 'romance'],
+        ['name' => 'Romance', 'active' => true]
+    );
+
+    $activeCustom = Genre::create([
+        'name' => 'Test Active Genre '.uniqid('', true),
+        'slug' => 'test-active-genre-'.uniqid('', true),
+        'active' => true,
+    ]);
+
+    $inactiveCustom = Genre::create([
+        'name' => 'Test Inactive Genre '.uniqid('', true),
+        'slug' => 'test-inactive-genre-'.uniqid('', true),
+        'active' => false,
+    ]);
+
+    $book = Book::create([
+        'user_id' => $author->id,
+        'genre_id' => $romance->id,
+        'title' => 'Genre Bound Book',
+        'description' => 'Book bound to Romance genre.',
+        'price' => '12.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $activeIds = Genre::active()->pluck('id')->all();
+
+    expect($romance->active)->toBeTrue()
+        ->and($inactiveCustom->active)->toBeFalse()
+        ->and($activeIds)->toContain($romance->id, $activeCustom->id)
+        ->not->toContain($inactiveCustom->id)
+        ->and($book->fresh()->genre->id)->toBe($romance->id)
+        ->and($romance->books()->pluck('id')->all())->toContain($book->id);
+});
+
+test('promotion plan casts rule columns and attaches genres via promotion_plan_genre', function () {
+    $romance = Genre::firstOrCreate(
+        ['slug' => 'romance'],
+        ['name' => 'Romance', 'active' => true]
+    );
+    $horror = Genre::firstOrCreate(
+        ['slug' => 'horror'],
+        ['name' => 'Horror', 'active' => true]
+    );
+
+    $plan = PromotionPlan::create([
+        'name' => 'Rule Cast Plan',
+        'slug' => 'rule-cast-plan-'.uniqid('', true),
+        'price' => '25.00',
+        'description' => 'Plan for testing rule casts and pivot.',
+        'duration_days' => 1,
+        'active' => true,
+        'all_genres' => false,
+        'requires_free_book' => true,
+        'allowed_weekdays' => [1, 2],
+        'cooldown_days' => 30,
+    ]);
+
+    $plan->genres()->attach([$romance->id, $horror->id]);
+
+    $freshPlan = $plan->fresh('genres');
+
+    expect($freshPlan->all_genres)->toBeFalse()
+        ->and($freshPlan->requires_free_book)->toBeTrue()
+        ->and($freshPlan->allowed_weekdays)->toBe([1, 2])
+        ->and($freshPlan->cooldown_days)->toBe(30)
+        ->and($freshPlan->genres->pluck('id')->all())->toEqualCanonicalizing([$romance->id, $horror->id])
+        ->and($romance->promotionPlans()->pluck('promotion_plans.id')->all())->toContain($plan->id);
+});
+
+test('promotion order casts expires_at and pendingActive scope filters active pending orders', function () {
+    $today = CarbonImmutable::today();
+    $author = createUserWithRole('author', 'pending-scope');
+
+    $plan = PromotionPlan::create([
+        'name' => 'Pending Scope Plan',
+        'slug' => 'pending-scope-plan-'.uniqid('', true),
+        'price' => '19.00',
+        'description' => 'One day promo.',
+        'duration_days' => 1,
+        'active' => true,
+    ]);
+
+    $book = Book::create([
+        'user_id' => $author->id,
+        'title' => 'Pending Scope Book',
+        'description' => 'Book for pendingActive scope test.',
+        'price' => '9.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $nullExpiryPending = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today,
+        'promotion_ends_at' => $today->addDay(),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'expires_at' => null,
+        'stripe_payment_intent_id' => 'pi_pending_null_'.uniqid('', true),
+    ]);
+
+    $futureExpiryPending = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today->addDays(2),
+        'promotion_ends_at' => $today->addDays(3),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'expires_at' => now()->addMinutes(30),
+        'stripe_payment_intent_id' => 'pi_pending_future_'.uniqid('', true),
+    ]);
+
+    $expiredPending = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today->addDays(4),
+        'promotion_ends_at' => $today->addDays(5),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'expires_at' => now()->subMinute(),
+        'stripe_payment_intent_id' => 'pi_pending_expired_'.uniqid('', true),
+    ]);
+
+    $paidOrder = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $book->id,
+        'plan_id' => $plan->id,
+        'promotion_date' => $today->addDays(6),
+        'promotion_ends_at' => $today->addDays(7),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'expires_at' => now()->addMinutes(30),
+        'paid_at' => now(),
+        'stripe_payment_intent_id' => 'pi_paid_'.uniqid('', true),
+    ]);
+
+    $pendingActiveIds = PromotionOrder::query()
+        ->where('book_id', $book->id)
+        ->pendingActive()
+        ->pluck('id')
+        ->all();
+
+    expect($futureExpiryPending->fresh()->expires_at)->toBeInstanceOf(CarbonInterface::class)
+        ->and($pendingActiveIds)->toContain($nullExpiryPending->id, $futureExpiryPending->id)
+        ->not->toContain($expiredPending->id, $paidOrder->id)
+        ->and(config('bookboost.promotions.pending_checkout_ttl_minutes'))->toBe(30);
 });
 
 test('database seeder is idempotent and seeds expected accounts, plans, PNG covers, and active promotions', function () {
@@ -251,33 +410,66 @@ test('database seeder is idempotent and seeds expected accounts, plans, PNG cove
         ->and(User::where('role', User::ROLE_ADMIN)->count())->toBe(1)
         ->and(User::where('role', User::ROLE_AUTHOR)->count())->toBe(2);
 
-    $plans = PromotionPlan::orderBy('duration_days')->get();
+    $plans = PromotionPlan::active()->with('genres')->orderBy('id')->get();
     expect($plans)->toHaveCount(4)
         ->and($plans->pluck('name')->all())->toBe([
-            'Daily Feature Boost',
-            'Weekend Spotlight',
-            'Newsletter Takeover',
-            'Full Launch Stack',
+            'Pillowtalkbooks',
+            '13 Horror Street',
+            'Momma Says Read',
+            'Perma Free',
         ])
         ->and($plans->pluck('price')->map(fn ($p) => (string) $p)->all())->toBe([
             '19.00',
-            '49.00',
-            '99.00',
-            '199.00',
+            '29.00',
+            '25.00',
+            '15.00',
         ])
-        ->and($plans->pluck('duration_days')->all())->toBe([1, 3, 7, 14]);
+        ->and($plans->pluck('duration_days')->all())->toBe([1, 1, 1, 1]);
 
-    $books = Book::published()->get();
+    $plansBySlug = $plans->keyBy('slug');
+    expect($plansBySlug['pillowtalkbooks']->all_genres)->toBeFalse()
+        ->and($plansBySlug['pillowtalkbooks']->requires_free_book)->toBeFalse()
+        ->and($plansBySlug['pillowtalkbooks']->allowed_weekdays)->toBeNull()
+        ->and($plansBySlug['pillowtalkbooks']->cooldown_days)->toBe(30)
+        ->and($plansBySlug['pillowtalkbooks']->genres->pluck('slug')->all())->toBe(['romance'])
+        ->and($plansBySlug['13-horror-street']->genres->pluck('slug')->all())->toBe(['horror'])
+        ->and($plansBySlug['momma-says-read']->allowed_weekdays)->toBe([1])
+        ->and($plansBySlug['momma-says-read']->genres->pluck('slug')->all())->toBe(['childrens'])
+        ->and($plansBySlug['perma-free']->all_genres)->toBeTrue()
+        ->and($plansBySlug['perma-free']->requires_free_book)->toBeTrue()
+        ->and($plansBySlug['perma-free']->allowed_weekdays)->toBe([2])
+        ->and($plansBySlug['perma-free']->genres)->toHaveCount(0);
+
+    $seededGenres = Genre::active()->whereIn('slug', [
+        'romance',
+        'horror',
+        'childrens',
+        'fantasy',
+        'mystery',
+        'thriller',
+        'sci-fi',
+        'literary-fiction',
+        'non-fiction',
+    ])->get();
+    expect($seededGenres)->toHaveCount(9);
+
+    $books = Book::published()->with('genre')->get();
     expect($books)->toHaveCount(6);
 
     foreach ($books as $book) {
-        expect($book->cover_image)->not->toBeNull()
+        expect($book->genre_id)->not->toBeNull()
+            ->and($book->genre)->not->toBeNull()
+            ->and($book->cover_image)->not->toBeNull()
             ->and(Storage::disk('local')->exists($book->cover_image))->toBeTrue();
 
         $imageInfo = getimagesizefromstring(Storage::disk('local')->get($book->cover_image));
         expect($imageInfo)->not->toBeFalse()
             ->and($imageInfo['mime'])->toBe('image/png');
     }
+
+    $freeBook = $books->firstWhere('title', 'Notes on Small Harbors');
+    expect($freeBook)->not->toBeNull()
+        ->and((string) $freeBook->price)->toBe('0.00');
 
     $activeOrders = PromotionOrder::activeOn($today)->get();
     expect($activeOrders)->toHaveCount(2)

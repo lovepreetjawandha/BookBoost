@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class PromotionPlan extends Model
@@ -21,6 +22,10 @@ class PromotionPlan extends Model
         'description',
         'duration_days',
         'active',
+        'all_genres',
+        'requires_free_book',
+        'allowed_weekdays',
+        'cooldown_days',
     ];
 
     /**
@@ -32,7 +37,19 @@ class PromotionPlan extends Model
             'price' => 'decimal:2',
             'duration_days' => 'integer',
             'active' => 'boolean',
+            'all_genres' => 'boolean',
+            'requires_free_book' => 'boolean',
+            'allowed_weekdays' => 'array',
+            'cooldown_days' => 'integer',
         ];
+    }
+
+    /**
+     * @return BelongsToMany<Genre, $this>
+     */
+    public function genres(): BelongsToMany
+    {
+        return $this->belongsToMany(Genre::class, 'promotion_plan_genre');
     }
 
     /**

@@ -32,6 +32,7 @@ class PromotionOrder extends Model
         'status',
         'stripe_payment_intent_id',
         'paid_at',
+        'expires_at',
     ];
 
     /**
@@ -44,6 +45,7 @@ class PromotionOrder extends Model
             'promotion_ends_at' => 'date',
             'amount' => 'decimal:2',
             'paid_at' => 'datetime',
+            'expires_at' => 'datetime',
         ];
     }
 
@@ -84,5 +86,20 @@ class PromotionOrder extends Model
         return $q->where('status', self::STATUS_PAID)
             ->where('promotion_date', '<=', $dateString)
             ->where('promotion_ends_at', '>', $dateString);
+    }
+
+    /**
+     * Match pending promotion orders that have not expired yet.
+     *
+     * @param  Builder<PromotionOrder>  $q
+     * @return Builder<PromotionOrder>
+     */
+    public function scopePendingActive(Builder $q): Builder
+    {
+        return $q->where('status', self::STATUS_PENDING)
+            ->where(function (Builder $subQuery): void {
+                $subQuery->whereNull('expires_at')
+                    ->orWhere('expires_at', '>', now());
+            });
     }
 }

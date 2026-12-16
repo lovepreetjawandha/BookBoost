@@ -28,4 +28,14 @@ return [
         'public_max_age' => (int) env('COVER_PUBLIC_MAX_AGE', 86400),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Promotion Checkout Configuration
+    |--------------------------------------------------------------------------
+    */
+
+    'promotions' => [
+        'pending_checkout_ttl_minutes' => (int) env('PENDING_CHECKOUT_TTL_MINUTES', 30),
+    ],
+
 ];
