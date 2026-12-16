@@ -11,6 +11,7 @@ use App\Models\DailyCampaignDelivery;
 use App\Models\NewsletterSubscriber;
 use App\Services\BrevoMailerService;
 use App\Services\DailyPromotionTemplateRenderer;
+use DateTimeInterface;
 use Illuminate\Bus\Batchable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -20,6 +21,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Sends a single personalized promotional campaign email via Brevo with atomic claim and bounce handling.
@@ -28,7 +30,9 @@ class SendCampaignDeliveryJob implements ShouldQueue
 {
     use Batchable, Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 5;
+    public const MAX_TRANSIENT_ATTEMPTS = 5;
+
+    public int $tries = 0;
 
     public int $maxExceptions = 3;
 
@@ -40,6 +44,14 @@ class SendCampaignDeliveryJob implements ShouldQueue
     public int $timeout = 30;
 
     public function __construct(public readonly int $deliveryId) {}
+
+    /**
+     * Allow Redis rate-limit releases for up to two hours without tripping max-tries limits.
+     */
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addHours(2);
+    }
 
     /**
      * Atomically claim the pending delivery, apply optional Redis rate throttling, and send via Brevo.
@@ -70,6 +82,36 @@ class SendCampaignDeliveryJob implements ShouldQueue
         }
 
         $this->processDelivery($renderer, $mailer);
+    }
+
+    /**
+     * Ensure no delivery row remains orphaned as pending/processing if the queue worker fails this job.
+     */
+    public function failed(Throwable $exception): void
+    {
+        DB::transaction(function () use ($exception): void {
+            $delivery = DailyCampaignDelivery::query()
+                ->whereKey($this->deliveryId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $delivery || ! in_array($delivery->status, [
+                DailyCampaignDelivery::STATUS_PENDING,
+                DailyCampaignDelivery::STATUS_PROCESSING,
+            ], true)) {
+                return;
+            }
+
+            $delivery->forceFill([
+                'status' => DailyCampaignDelivery::STATUS_FAILED,
+                'failed_at' => now(),
+                'error_message' => Str::limit($exception->getMessage(), 490),
+            ])->save();
+
+            DailyCampaign::query()
+                ->whereKey($delivery->campaign_id)
+                ->increment('failed_count');
+        });
     }
 
     private function processDelivery(DailyPromotionTemplateRenderer $renderer, BrevoMailerService $mailer): void
@@ -141,21 +183,7 @@ class SendCampaignDeliveryJob implements ShouldQueue
                     ->increment('sent_count');
             });
         } catch (BrevoTransientException $exception) {
-            $attemptNumber = $this->job ? $this->attempts() : max(1, (int) $delivery->attempts);
-
-            if ($attemptNumber < $this->tries) {
-                $delivery->forceFill([
-                    'status' => DailyCampaignDelivery::STATUS_PENDING,
-                    'error_message' => Str::limit($exception->getMessage(), 490),
-                ])->save();
-
-                $this->release($this->backoffForAttempt($attemptNumber));
-
-                return;
-            }
-
-            $this->markPermanentFailure($delivery, $exception->getMessage());
-            $this->fail($exception);
+            $this->handleTransientFailure($delivery, $exception);
         } catch (BrevoRecipientBounceException $exception) {
             $now = now();
 
@@ -191,6 +219,25 @@ class SendCampaignDeliveryJob implements ShouldQueue
         }
     }
 
+    private function handleTransientFailure(DailyCampaignDelivery $delivery, BrevoTransientException $exception): void
+    {
+        $attemptNumber = (int) $delivery->attempts;
+
+        if ($attemptNumber < self::MAX_TRANSIENT_ATTEMPTS) {
+            $delivery->forceFill([
+                'status' => DailyCampaignDelivery::STATUS_PENDING,
+                'error_message' => Str::limit($exception->getMessage(), 490),
+            ])->save();
+
+            $this->release($this->backoffForAttempt($attemptNumber));
+
+            return;
+        }
+
+        $this->markPermanentFailure($delivery, $exception->getMessage());
+        $this->fail($exception);
+    }
+
     private function shouldSkipIneligibleSubscriber(DailyCampaignDelivery $delivery): bool
     {
         $status = $delivery->subscriber->status;
@@ -220,14 +267,8 @@ class SendCampaignDeliveryJob implements ShouldQueue
 
     private function backoffForAttempt(int $attempt): int
     {
-        $index = max(0, $attempt - 1);
+        $index = min(max(0, $attempt - 1), count($this->backoff) - 1);
 
-        if (isset($this->backoff[$index])) {
-            return $this->backoff[$index];
-        }
-
-        $last = end($this->backoff);
-
-        return is_int($last) ? $last : 60;
+        return $this->backoff[$index];
     }
 }

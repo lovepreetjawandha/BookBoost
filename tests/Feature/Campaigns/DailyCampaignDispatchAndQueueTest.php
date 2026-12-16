@@ -749,6 +749,11 @@ test('SendCampaignDeliveryJob enforces Redis::throttle cleanly on test Redis DB 
     ]);
 
     try {
+        // Align away from the end of a 1-second boundary so both calls land in the same limiter window.
+        while (microtime(true) - floor(microtime(true)) > 0.7) {
+            usleep(50000);
+        }
+
         app()->call([new SendCampaignDeliveryJob($d1->id), 'handle']);
         app()->call([new SendCampaignDeliveryJob($d2->id), 'handle']);
 
@@ -758,6 +763,153 @@ test('SendCampaignDeliveryJob enforces Redis::throttle cleanly on test Redis DB 
         Http::assertSentCount(1);
     } finally {
         $redis->del(['brevo-campaign']);
+    }
+});
+
+test('SendCampaignDeliveryJob allows >6 Redis::throttle releases without MaxAttemptsExceededException, preserves MAX_TRANSIENT_ATTEMPTS, and failed() marks orphaned rows failed', function () {
+    config()->set('bookboost.campaigns.rate_limit_throttle_enabled', true);
+    config()->set('bookboost.campaigns.rate_limit_per_second', 1);
+
+    createPublishedBookForCampaign();
+    $templates = app(DailyPromotionTemplateRenderer::class)->renderStaticTemplates('2026-12-30');
+
+    $campaign = DailyCampaign::create([
+        'campaign_date' => '2026-12-30',
+        'run_type' => DailyCampaign::RUN_TYPE_TEST,
+        'unique_daily_key' => null,
+        'status' => DailyCampaign::STATUS_DISPATCHING,
+        'subject' => $templates['subject'],
+        'rendered_html' => $templates['html'],
+        'rendered_text' => $templates['text'],
+        'total_eligible' => 2,
+    ]);
+
+    $sub = createSubscriberWithStatus('throttle-many', NewsletterSubscriber::STATUS_SUBSCRIBED);
+    $orphanSub = createSubscriberWithStatus('orphan-fail', NewsletterSubscriber::STATUS_SUBSCRIBED);
+
+    $delivery = DailyCampaignDelivery::create([
+        'campaign_id' => $campaign->id,
+        'subscriber_id' => $sub->id,
+        'recipient_email' => $sub->email,
+        'status' => DailyCampaignDelivery::STATUS_PENDING,
+    ]);
+
+    $orphanDelivery = DailyCampaignDelivery::create([
+        'campaign_id' => $campaign->id,
+        'subscriber_id' => $orphanSub->id,
+        'recipient_email' => $orphanSub->email,
+        'status' => DailyCampaignDelivery::STATUS_PROCESSING,
+    ]);
+
+    $queueName = (string) config('bookboost.campaigns.queue', 'campaigns');
+    $redis = Redis::connection('default');
+    $redisQueueKeys = [
+        "queues:{$queueName}",
+        "queues:{$queueName}:delayed",
+        "queues:{$queueName}:reserved",
+        "queues:{$queueName}:notify",
+        'brevo-campaign',
+    ];
+    $redis->del($redisQueueKeys);
+
+    Http::fake([
+        'https://api.brevo.com/v3/smtp/email' => Http::response(['message' => 'Service unavailable'], 503),
+    ]);
+
+    $migrateDelayedToReady = static function () use ($redis, $queueName): void {
+        $delayed = $redis->zrange("queues:{$queueName}:delayed", 0, -1);
+        $redis->del(["queues:{$queueName}:delayed"]);
+        foreach ($delayed as $payload) {
+            $redis->rpush("queues:{$queueName}", [$payload]);
+        }
+    };
+
+    try {
+        SendCampaignDeliveryJob::dispatch($delivery->id)
+            ->onConnection('redis')
+            ->onQueue($queueName);
+
+        $initialFailedJobs = DB::table('failed_jobs')->count();
+
+        // Simulate 7 consecutive Redis::throttle releases (> old $tries = 5).
+        for ($release = 1; $release <= 7; $release++) {
+            $redis->hmset('brevo-campaign', [
+                'start' => time() - 1,
+                'end' => time() + 5,
+                'count' => 1,
+            ]);
+            $redis->expire('brevo-campaign', 10);
+
+            $this->artisan('queue:work', [
+                'connection' => 'redis',
+                '--queue' => $queueName,
+                '--once' => true,
+                '--stop-when-empty' => true,
+            ])->assertSuccessful();
+
+            $migrateDelayedToReady();
+
+            $delivery->refresh();
+            expect($delivery->attempts)->toBe(0)
+                ->and($delivery->status)->toBe(DailyCampaignDelivery::STATUS_PENDING);
+        }
+
+        expect(DB::table('failed_jobs')->count())->toBe($initialFailedJobs);
+        Http::assertNothingSent();
+
+        // Lift throttle and verify all 5 Brevo transient 503 attempts still run cleanly before failing.
+        $redis->del(['brevo-campaign']);
+        config()->set('bookboost.campaigns.rate_limit_throttle_enabled', false);
+
+        for ($attempt = 1; $attempt <= 4; $attempt++) {
+            $this->artisan('queue:work', [
+                'connection' => 'redis',
+                '--queue' => $queueName,
+                '--once' => true,
+                '--stop-when-empty' => true,
+            ])->assertSuccessful();
+
+            $migrateDelayedToReady();
+
+            $delivery->refresh();
+            expect($delivery->attempts)->toBe($attempt)
+                ->and($delivery->status)->toBe(DailyCampaignDelivery::STATUS_PENDING);
+        }
+
+        // 5th transient attempt exhausts MAX_TRANSIENT_ATTEMPTS and transitions cleanly to failed without blacklisting subscriber.
+        $this->artisan('queue:work', [
+            'connection' => 'redis',
+            '--queue' => $queueName,
+            '--once' => true,
+            '--stop-when-empty' => true,
+        ])->assertSuccessful();
+
+        $delivery->refresh();
+        $sub->refresh();
+        $campaign->refresh();
+
+        expect($delivery->attempts)->toBe(SendCampaignDeliveryJob::MAX_TRANSIENT_ATTEMPTS)
+            ->and($delivery->status)->toBe(DailyCampaignDelivery::STATUS_FAILED)
+            ->and($delivery->failed_at)->not->toBeNull()
+            ->and($sub->status)->toBe(NewsletterSubscriber::STATUS_SUBSCRIBED)
+            ->and($campaign->failed_count)->toBe(1);
+
+        Http::assertSentCount(5);
+
+        // Verify failed() hook marks orphaned processing/pending rows failed and is idempotent on already-failed rows.
+        $orphanJob = new SendCampaignDeliveryJob($orphanDelivery->id);
+        $orphanJob->failed(new RuntimeException('Worker timeout or retryUntil exceeded'));
+        $orphanJob->failed(new RuntimeException('Duplicate failed hook call'));
+
+        $orphanDelivery->refresh();
+        $campaign->refresh();
+
+        expect($orphanDelivery->status)->toBe(DailyCampaignDelivery::STATUS_FAILED)
+            ->and($orphanDelivery->failed_at)->not->toBeNull()
+            ->and($orphanDelivery->error_message)->toContain('Worker timeout')
+            ->and($campaign->failed_count)->toBe(2);
+    } finally {
+        $redis->del($redisQueueKeys);
     }
 });
 
