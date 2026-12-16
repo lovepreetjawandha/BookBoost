@@ -12,6 +12,10 @@ export const usePromotionsStore = defineStore('promotions', () => {
 
     const checkoutLoading = ref(false);
     const confirmLoading = ref(false);
+    const cancelLoading = ref(false);
+
+    const eligibility = ref(null);
+    const eligibilityLoading = ref(false);
 
     async function fetchPlans() {
         plansLoading.value = true;
@@ -22,6 +26,20 @@ export const usePromotionsStore = defineStore('promotions', () => {
             return plans.value;
         } finally {
             plansLoading.value = false;
+        }
+    }
+
+    async function fetchEligibility(bookToken) {
+        eligibilityLoading.value = true;
+
+        try {
+            const response = await api.get(
+                `/author/books/${encodeURIComponent(bookToken)}/promotion-eligibility`,
+            );
+            eligibility.value = response.data?.data ?? null;
+            return eligibility.value;
+        } finally {
+            eligibilityLoading.value = false;
         }
     }
 
@@ -76,6 +94,27 @@ export const usePromotionsStore = defineStore('promotions', () => {
         }
     }
 
+    async function cancelOrder(orderToken) {
+        cancelLoading.value = true;
+
+        try {
+            const response = await api.post(
+                `/author/orders/${encodeURIComponent(orderToken)}/cancel`,
+            );
+            const updatedOrder = response.data?.data ?? null;
+
+            if (updatedOrder) {
+                orders.value = orders.value.map((order) =>
+                    order.public_token === updatedOrder.public_token ? updatedOrder : order,
+                );
+            }
+
+            return updatedOrder;
+        } finally {
+            cancelLoading.value = false;
+        }
+    }
+
     return {
         plans,
         plansLoading,
@@ -84,9 +123,14 @@ export const usePromotionsStore = defineStore('promotions', () => {
         ordersLoading,
         checkoutLoading,
         confirmLoading,
+        cancelLoading,
+        eligibility,
+        eligibilityLoading,
         fetchPlans,
+        fetchEligibility,
         fetchMyPromotions,
         createCheckout,
         confirmOrder,
+        cancelOrder,
     };
 });

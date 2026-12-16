@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { loadStripe } from '@stripe/stripe-js';
+import { VueDatePicker } from '@vuepic/vue-datepicker';
+import '@vuepic/vue-datepicker/dist/main.css';
 import {
     AlertCircle,
     ArrowLeft,
@@ -29,6 +31,14 @@ import {
     formatDisplayDate,
     getLocalTodayDateString,
 } from '../../utils/formatters';
+import {
+    findNextEligibleDate,
+    formatAllowedWeekdayNames,
+    isDateInBlockedWindows,
+    isValidPromotionDate,
+    isoWeekdaysToDisabledPickerDays,
+    parseLocalDateOnly,
+} from '../../utils/promotionScheduling';
 
 const route = useRoute();
 const router = useRouter();
@@ -52,9 +62,13 @@ const allAuthorBooks = ref([]);
 const step = ref(1);
 const selectedPlanId = ref(null);
 const selectedBookToken = ref('');
-const todayString = getLocalTodayDateString();
-const promotionDate = ref(todayString);
+const promotionDate = ref('');
 const preselectedDraftTitle = ref('');
+
+const eligibilityError = ref('');
+const planSwitchNotice = ref('');
+const dateSwitchNotice = ref('');
+let eligibilityRequestCounter = 0;
 
 const checkoutSession = ref(null);
 const paymentMountRef = ref(null);
@@ -78,13 +92,54 @@ const draftBooks = computed(() =>
     allAuthorBooks.value.filter((book) => book.status === 'draft'),
 );
 
-const selectedPlan = computed(
-    () => promotionsStore.plans.find((plan) => plan.id === Number(selectedPlanId.value)) ?? null,
-);
-
 const selectedBook = computed(
     () => publishedBooks.value.find((book) => book.public_token === selectedBookToken.value) ?? null,
 );
+
+const currentEligibility = computed(() => {
+    const data = promotionsStore.eligibility;
+    if (!data || !selectedBookToken.value) {
+        return null;
+    }
+
+    if (data.book?.public_token && data.book.public_token !== selectedBookToken.value) {
+        return null;
+    }
+
+    return data;
+});
+
+const displayPlans = computed(() => {
+    if (Array.isArray(currentEligibility.value?.plans) && currentEligibility.value.plans.length > 0) {
+        return currentEligibility.value.plans;
+    }
+
+    return promotionsStore.plans;
+});
+
+const selectedPlan = computed(
+    () => displayPlans.value.find((plan) => plan.id === Number(selectedPlanId.value)) ?? null,
+);
+
+const serverToday = computed(
+    () => currentEligibility.value?.server_today || getLocalTodayDateString(),
+);
+
+const blockedWindows = computed(() => currentEligibility.value?.blocked_windows ?? []);
+
+const minPickerDate = computed(() => parseLocalDateOnly(serverToday.value) ?? new Date());
+
+const pickerStartDate = computed(
+    () => parseLocalDateOnly(promotionDate.value) ?? minPickerDate.value,
+);
+
+const disabledPickerWeekdays = computed(() =>
+    isoWeekdaysToDisabledPickerDays(selectedPlan.value?.allowed_weekdays ?? null),
+);
+
+function isPickerDateDisabled(date) {
+    return isDateInBlockedWindows(date, blockedWindows.value);
+}
 
 const previewEndDate = computed(() => {
     if (!selectedPlan.value || !promotionDate.value) {
@@ -95,7 +150,15 @@ const previewEndDate = computed(() => {
 });
 
 const canInitiateCheckout = computed(() =>
-    Boolean(selectedPlan.value && selectedBook.value && promotionDate.value && !promotionsStore.checkoutLoading),
+    Boolean(
+        selectedBook.value &&
+        selectedPlan.value &&
+        selectedPlan.value.eligible !== false &&
+        promotionDate.value &&
+        !promotionsStore.eligibilityLoading &&
+        !eligibilityError.value &&
+        !promotionsStore.checkoutLoading,
+    ),
 );
 
 function destroyStripeInstances() {
@@ -138,11 +201,7 @@ async function fetchAllAuthorBooks() {
     allAuthorBooks.value = collected;
 }
 
-function applyInitialSelections() {
-    if (promotionsStore.plans.length > 0 && !selectedPlanId.value) {
-        selectedPlanId.value = promotionsStore.plans[0].id;
-    }
-
+function applyInitialBookSelection() {
     const rawQueryBook = typeof route.query.book === 'string' ? route.query.book.trim() : '';
     if (rawQueryBook) {
         const matchingPublished = publishedBooks.value.find(
@@ -167,16 +226,115 @@ function applyInitialSelections() {
     }
 }
 
+function syncDateForCurrentSelection({ showSwitchNotice = false } = {}) {
+    dateSwitchNotice.value = '';
+
+    if (!selectedBook.value || !selectedPlan.value || selectedPlan.value.eligible === false) {
+        promotionDate.value = '';
+        return;
+    }
+
+    const rules = {
+        serverToday: serverToday.value,
+        allowedWeekdays: selectedPlan.value.allowed_weekdays ?? null,
+        blockedWindows: blockedWindows.value,
+    };
+
+    if (promotionDate.value && isValidPromotionDate(promotionDate.value, rules).valid) {
+        return;
+    }
+
+    const previousDate = promotionDate.value;
+    const nextEligible = findNextEligibleDate(serverToday.value, rules);
+    promotionDate.value = nextEligible;
+
+    if (showSwitchNotice && previousDate) {
+        dateSwitchNotice.value = nextEligible
+            ? `Start date updated to the next eligible date (${formatDisplayDate(nextEligible)}) for this package and book.`
+            : 'No eligible start dates are available within the next 12 months for this selection.';
+    }
+}
+
+function reconcilePlanAndDateAfterEligibility(data, { isInitial = false } = {}) {
+    const plans = Array.isArray(data?.plans) ? data.plans : [];
+    const previousPlanId = selectedPlanId.value !== null ? Number(selectedPlanId.value) : null;
+    const previousPlan = plans.find((plan) => plan.id === previousPlanId) ?? null;
+
+    if (isInitial && previousPlanId === null) {
+        const firstEligible = plans.find((plan) => plan.eligible !== false);
+        selectedPlanId.value = firstEligible ? firstEligible.id : null;
+        planSwitchNotice.value = '';
+    } else if (previousPlanId !== null) {
+        if (!previousPlan || previousPlan.eligible === false) {
+            const bookTitle = data?.book?.title || selectedBook.value?.title || 'this book';
+            const reason = previousPlan?.ineligible_reason
+                ? ` (${previousPlan.ineligible_reason})`
+                : '';
+            selectedPlanId.value = null;
+            planSwitchNotice.value = previousPlan
+                ? `"${previousPlan.name}" is not eligible for "${bookTitle}"${reason}. Please choose an eligible package.`
+                : 'Your previously selected promotion package is unavailable for this book. Please choose an eligible package.';
+        } else {
+            planSwitchNotice.value = '';
+        }
+    }
+
+    syncDateForCurrentSelection({ showSwitchNotice: !isInitial });
+}
+
+async function fetchBookEligibility(bookToken, { isInitial = false } = {}) {
+    if (!bookToken) {
+        promotionsStore.eligibility = null;
+        eligibilityError.value = '';
+        selectedPlanId.value = null;
+        promotionDate.value = '';
+        return;
+    }
+
+    const requestId = ++eligibilityRequestCounter;
+    eligibilityError.value = '';
+
+    try {
+        const data = await promotionsStore.fetchEligibility(bookToken);
+        if (requestId !== eligibilityRequestCounter || bookToken !== selectedBookToken.value) {
+            return;
+        }
+
+        reconcilePlanAndDateAfterEligibility(data, { isInitial });
+    } catch (error) {
+        if (requestId !== eligibilityRequestCounter || bookToken !== selectedBookToken.value) {
+            return;
+        }
+
+        if (error?.response?.status === 429) {
+            eligibilityError.value =
+                'Rate limit reached while checking promotion eligibility. Please wait a moment and retry.';
+        } else {
+            eligibilityError.value = extractApiError(
+                error,
+                'Unable to verify package eligibility and blocked dates for this book.',
+            );
+        }
+    }
+}
+
 async function loadInitialData() {
     loadingInitial.value = true;
     initialLoadError.value = '';
+    eligibilityError.value = '';
+    planSwitchNotice.value = '';
+    dateSwitchNotice.value = '';
 
     try {
         await Promise.all([
             promotionsStore.fetchPlans(),
             fetchAllAuthorBooks(),
         ]);
-        applyInitialSelections();
+        applyInitialBookSelection();
+
+        if (selectedBookToken.value) {
+            await fetchBookEligibility(selectedBookToken.value, { isInitial: true });
+        }
     } catch (error) {
         if (error?.response?.status !== 429) {
             initialLoadError.value = extractApiError(
@@ -191,25 +349,62 @@ async function loadInitialData() {
     }
 }
 
+function handleBookChange() {
+    clearError('book_token');
+    clearError('plan_id');
+    clearError('promotion_date');
+    planSwitchNotice.value = '';
+    dateSwitchNotice.value = '';
+    fetchBookEligibility(selectedBookToken.value, { isInitial: false });
+}
+
+function handleSelectPlan(plan) {
+    if (plan.eligible === false || promotionsStore.eligibilityLoading) {
+        return;
+    }
+
+    selectedPlanId.value = plan.id;
+    clearError('plan_id');
+    clearError('promotion_date');
+    planSwitchNotice.value = '';
+    syncDateForCurrentSelection({ showSwitchNotice: true });
+}
+
+function handleDatePicked() {
+    clearError('promotion_date');
+    dateSwitchNotice.value = '';
+}
+
 function validateStepOne() {
     let valid = true;
-
-    if (!selectedPlan.value) {
-        setFieldError('plan_id', 'Please select a promotion plan.');
-        valid = false;
-    }
 
     if (!selectedBook.value) {
         setFieldError('book_token', 'Please select a published book to promote.');
         valid = false;
     }
 
+    if (!selectedPlan.value || selectedPlan.value.eligible === false) {
+        setFieldError(
+            'plan_id',
+            selectedPlan.value?.ineligible_reason || 'Please select an eligible promotion package.',
+        );
+        valid = false;
+    }
+
     if (!promotionDate.value) {
-        setFieldError('promotion_date', 'Please choose a promotion start date.');
+        setFieldError('promotion_date', 'Please choose an eligible promotion start date.');
         valid = false;
-    } else if (promotionDate.value < todayString) {
-        setFieldError('promotion_date', 'Promotion start date must be today or in the future.');
-        valid = false;
+    } else if (selectedPlan.value) {
+        const dateCheck = isValidPromotionDate(promotionDate.value, {
+            serverToday: serverToday.value,
+            allowedWeekdays: selectedPlan.value.allowed_weekdays ?? null,
+            blockedWindows: blockedWindows.value,
+        });
+
+        if (!dateCheck.valid) {
+            setFieldError('promotion_date', dateCheck.reason);
+            valid = false;
+        }
     }
 
     return valid;
@@ -305,14 +500,49 @@ async function handleProceedToCheckout() {
     }
 }
 
-function goBackToSelection() {
-    if (paymentSubmitting.value || promotionsStore.confirmLoading) {
+async function goBackToSelection() {
+    if (
+        paymentSubmitting.value ||
+        promotionsStore.confirmLoading ||
+        promotionsStore.cancelLoading
+    ) {
         return;
+    }
+
+    const orderToken = checkoutSession.value?.order?.public_token;
+
+    if (orderToken) {
+        paymentError.value = '';
+
+        try {
+            await promotionsStore.cancelOrder(orderToken);
+        } catch (error) {
+            if (error?.response?.status === 409) {
+                teardownStripe();
+                checkoutSession.value = null;
+                toastStore.success(
+                    extractApiError(error, 'Payment already succeeded; your promotion is confirmed.'),
+                    'Promotion confirmed',
+                );
+                await router.push({ name: 'author.promotions' });
+                return;
+            }
+
+            paymentError.value = extractApiError(
+                error,
+                'Unable to cancel the pending checkout order. Please try again.',
+            );
+            return;
+        }
     }
 
     teardownStripe();
     checkoutSession.value = null;
     step.value = 1;
+
+    if (selectedBookToken.value) {
+        await fetchBookEligibility(selectedBookToken.value, { isInitial: false });
+    }
 }
 
 async function confirmOrderWithServer(orderToken) {
@@ -413,7 +643,7 @@ onBeforeUnmount(() => {
                     Promote a book
                 </h1>
                 <p class="mt-2 max-w-2xl text-sm text-[#475569]">
-                    Book a fixed-price featured placement for any published title. Server-verified pricing applies at checkout.
+                    Select a published title to verify package eligibility and available dates. Server-verified pricing applies at checkout.
                 </p>
             </div>
 
@@ -422,7 +652,7 @@ onBeforeUnmount(() => {
                     class="rounded-full border px-2.5 py-1"
                     :class="step === 1 ? 'border-[#3B499B] bg-[#3B499B] text-white' : 'border-slate-200 bg-white text-[#475569]'"
                 >
-                    1. Plan & book
+                    1. Book, plan & date
                 </span>
                 <span class="text-slate-300">/</span>
                 <span
@@ -437,10 +667,11 @@ onBeforeUnmount(() => {
         <!-- Initial Loading State -->
         <div v-if="loadingInitial" class="mt-8 grid gap-8 lg:grid-cols-12 animate-pulse">
             <div class="space-y-4 lg:col-span-8">
+                <div class="h-40 rounded-lg border border-slate-200 bg-slate-50" />
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <div v-for="n in 4" :key="n" class="h-36 rounded-lg border border-slate-200 bg-slate-50" />
+                    <div v-for="n in 4" :key="n" class="h-40 rounded-lg border border-slate-200 bg-slate-50" />
                 </div>
-                <div class="h-44 rounded-lg border border-slate-200 bg-slate-50" />
+                <div class="h-36 rounded-lg border border-slate-200 bg-slate-50" />
             </div>
             <div class="h-72 rounded-lg border border-slate-200 bg-slate-50 lg:col-span-4" />
         </div>
@@ -464,7 +695,7 @@ onBeforeUnmount(() => {
             </button>
         </div>
 
-        <!-- STEP 1: Plan, Published Book & Start Date -->
+        <!-- STEP 1: Book-First Flow (1. Book -> 2. Promotion Package -> 3. Promotion Date) -->
         <div v-else-if="step === 1" class="mt-8 grid gap-8 lg:grid-cols-12">
             <div class="space-y-8 lg:col-span-8">
                 <div
@@ -476,77 +707,19 @@ onBeforeUnmount(() => {
                     <span>{{ generalError }}</span>
                 </div>
 
-                <!-- 1. Select Promotion Plan -->
-                <div>
-                    <div class="flex items-baseline justify-between">
+                <!-- 1. Select Published Book -->
+                <div class="rounded-lg border border-slate-200 bg-white p-6 space-y-5">
+                    <div class="flex flex-wrap items-baseline justify-between gap-2">
                         <h2 class="font-serif text-xl font-medium text-[#0F172A]">
-                            Choose a promotion plan
+                            1. Select published book
                         </h2>
-                        <span class="text-xs text-[#64748B] tabular-nums">
-                            {{ promotionsStore.plans.length }} fixed packages
+                        <span
+                            v-if="publishedBooks.length > 0"
+                            class="text-xs text-[#64748B] tabular-nums"
+                        >
+                            {{ publishedBooks.length }} published {{ publishedBooks.length === 1 ? 'title' : 'titles' }}
                         </span>
                     </div>
-
-                    <p
-                        v-if="getError('plan_id')"
-                        class="mt-2 text-xs font-medium text-rose-600"
-                        role="alert"
-                    >
-                        {{ getError('plan_id') }}
-                    </p>
-
-                    <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <button
-                            v-for="plan in promotionsStore.plans"
-                            :key="plan.id"
-                            type="button"
-                            class="flex flex-col rounded-lg border p-5 text-left transition"
-                            :class="
-                                Number(selectedPlanId) === plan.id
-                                    ? 'border-[#3B499B] bg-[#F8FAFC] ring-1 ring-[#3B499B]'
-                                    : 'border-slate-200 bg-white hover:border-slate-300'
-                            "
-                            @click="selectedPlanId = plan.id; clearError('plan_id')"
-                        >
-                            <div class="flex w-full items-start justify-between gap-3">
-                                <div>
-                                    <span class="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-[#475569] tabular-nums">
-                                        {{ plan.duration_days }} {{ plan.duration_days === 1 ? 'day' : 'days' }}
-                                    </span>
-                                    <h3 class="mt-2.5 font-serif text-lg font-medium text-[#0F172A]">
-                                        {{ plan.name }}
-                                    </h3>
-                                </div>
-
-                                <div class="flex items-center gap-2">
-                                    <span class="text-lg font-semibold text-[#0F172A] tabular-nums">
-                                        {{ formatCurrency(plan.price) }}
-                                    </span>
-                                    <span
-                                        class="flex h-5 w-5 items-center justify-center rounded-full border transition"
-                                        :class="
-                                            Number(selectedPlanId) === plan.id
-                                                ? 'border-[#3B499B] bg-[#3B499B] text-white'
-                                                : 'border-slate-300 bg-white'
-                                        "
-                                    >
-                                        <Check v-if="Number(selectedPlanId) === plan.id" class="h-3 w-3" :stroke-width="2" />
-                                    </span>
-                                </div>
-                            </div>
-
-                            <p class="mt-2 text-sm leading-relaxed text-[#475569]">
-                                {{ plan.description }}
-                            </p>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- 2. Select Published Book & Start Date -->
-                <div class="rounded-lg border border-slate-200 bg-white p-6 space-y-6">
-                    <h2 class="font-serif text-xl font-medium text-[#0F172A]">
-                        Select book & start date
-                    </h2>
 
                     <!-- Preselected draft notice -->
                     <div
@@ -613,8 +786,8 @@ onBeforeUnmount(() => {
                         </div>
                     </div>
 
-                    <!-- Published book selector + Start date -->
-                    <div v-else class="grid gap-5 sm:grid-cols-2">
+                    <!-- Published book selector + Book metadata pill -->
+                    <div v-else class="space-y-4">
                         <FormField
                             id="promote-book"
                             label="Published book"
@@ -631,55 +804,283 @@ onBeforeUnmount(() => {
                                             ? 'border-rose-400 focus:border-rose-500'
                                             : 'border-slate-200 focus:border-[#3B499B]'
                                     "
-                                    @change="clearError('book_token')"
+                                    @change="handleBookChange"
                                 >
                                     <option
                                         v-for="book in publishedBooks"
                                         :key="book.public_token ?? book.id"
                                         :value="book.public_token"
                                     >
-                                        {{ book.title }} ({{ formatCurrency(book.price) }})
+                                        {{ book.title }}{{ book.genre?.name ? ` — ${book.genre.name}` : '' }} ({{ formatCurrency(book.price) }})
                                     </option>
                                 </select>
                             </template>
                         </FormField>
 
-                        <FormField
-                            id="promote-date"
-                            label="Promotion start date"
-                            :error="getError('promotion_date')"
-                            hint="Must be today or a future date."
-                            required
+                        <div
+                            v-if="selectedBook"
+                            class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-[#F8FAFC] px-4 py-3"
                         >
-                            <template #default="{ fieldId, hasError }">
-                                <div class="relative">
-                                    <input
-                                        :id="fieldId"
-                                        v-model="promotionDate"
-                                        type="date"
-                                        :min="todayString"
-                                        class="w-full rounded-md border bg-white px-3.5 py-2 text-sm text-[#0F172A] tabular-nums focus:outline-none"
-                                        :class="
-                                            hasError
-                                                ? 'border-rose-400 focus:border-rose-500'
-                                                : 'border-slate-200 focus:border-[#3B499B]'
-                                        "
-                                        @input="clearError('promotion_date')"
+                            <div class="flex min-w-0 items-center gap-3">
+                                <div class="h-12 w-8 shrink-0 overflow-hidden rounded border border-slate-200 bg-white">
+                                    <img
+                                        v-if="resolveBookCoverUrl(selectedBook)"
+                                        :src="resolveBookCoverUrl(selectedBook)"
+                                        :alt="`Cover for ${selectedBook.title}`"
+                                        class="h-full w-full object-cover"
                                     />
+                                    <div v-else class="flex h-full w-full items-center justify-center text-slate-400">
+                                        <BookOpen class="h-3.5 w-3.5" :stroke-width="1.5" />
+                                    </div>
                                 </div>
-                            </template>
-                        </FormField>
+                                <div class="min-w-0">
+                                    <p class="truncate text-sm font-medium text-[#0F172A]">
+                                        {{ selectedBook.title }}
+                                    </p>
+                                    <div class="mt-1 flex flex-wrap items-center gap-2">
+                                        <span class="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-[#475569]">
+                                            {{ selectedBook.genre?.name || 'No genre assigned' }}
+                                        </span>
+                                        <span class="text-xs font-medium text-[#0F172A] tabular-nums">
+                                            {{ Number(selectedBook.price) === 0 ? 'Free ($0.00)' : formatCurrency(selectedBook.price) }}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <span
+                                v-if="promotionsStore.eligibilityLoading"
+                                class="text-xs font-medium text-[#3B499B]"
+                            >
+                                Checking eligibility...
+                            </span>
+                        </div>
+
+                        <div
+                            v-if="eligibilityError"
+                            class="flex flex-col items-start justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 sm:flex-row sm:items-center"
+                            role="alert"
+                        >
+                            <div class="flex items-start gap-2">
+                                <AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-rose-600" :stroke-width="1.5" />
+                                <span>{{ eligibilityError }}</span>
+                            </div>
+                            <button
+                                type="button"
+                                class="shrink-0 rounded-md border border-rose-200 bg-white px-3 py-1 font-medium text-[#0F172A] transition hover:bg-slate-50"
+                                @click="fetchBookEligibility(selectedBookToken)"
+                            >
+                                Retry
+                            </button>
+                        </div>
+
+                        <p
+                            v-if="draftBooks.length > 0"
+                            class="flex items-center gap-2 text-xs text-[#64748B]"
+                        >
+                            <Info class="h-3.5 w-3.5 shrink-0" :stroke-width="1.5" />
+                            <span>
+                                {{ draftBooks.length }} draft {{ draftBooks.length === 1 ? 'book is' : 'books are' }} not listed because only published titles can be promoted.
+                            </span>
+                        </p>
+                    </div>
+                </div>
+
+                <!-- 2. Choose Promotion Package -->
+                <div v-if="publishedBooks.length > 0">
+                    <div class="flex items-baseline justify-between gap-2">
+                        <h2 class="font-serif text-xl font-medium text-[#0F172A]">
+                            2. Choose promotion package
+                        </h2>
+                        <span class="text-xs text-[#64748B] tabular-nums">
+                            {{ displayPlans.length }} fixed packages
+                        </span>
+                    </div>
+
+                    <div
+                        v-if="planSwitchNotice"
+                        class="mt-3 flex items-start gap-2.5 rounded-md border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900"
+                        role="status"
+                    >
+                        <Info class="mt-0.5 h-4 w-4 shrink-0 text-amber-700" :stroke-width="1.5" />
+                        <span>{{ planSwitchNotice }}</span>
                     </div>
 
                     <p
-                        v-if="publishedBooks.length > 0 && draftBooks.length > 0"
-                        class="flex items-center gap-2 text-xs text-[#64748B]"
+                        v-if="getError('plan_id')"
+                        class="mt-2 text-xs font-medium text-rose-600"
+                        role="alert"
                     >
-                        <Info class="h-3.5 w-3.5 shrink-0" :stroke-width="1.5" />
-                        <span>
-                            {{ draftBooks.length }} draft {{ draftBooks.length === 1 ? 'book is' : 'books are' }} not listed because only published titles can be promoted.
-                        </span>
+                        {{ getError('plan_id') }}
                     </p>
+
+                    <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <button
+                            v-for="plan in displayPlans"
+                            :key="plan.id"
+                            type="button"
+                            :disabled="plan.eligible === false || promotionsStore.eligibilityLoading"
+                            class="flex flex-col rounded-lg border p-5 text-left transition"
+                            :class="
+                                plan.eligible === false
+                                    ? 'cursor-not-allowed border-slate-200 bg-slate-50/70 opacity-75'
+                                    : Number(selectedPlanId) === plan.id
+                                        ? 'border-[#3B499B] bg-[#F8FAFC] ring-1 ring-[#3B499B]'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                            "
+                            @click="handleSelectPlan(plan)"
+                        >
+                            <div class="flex w-full items-start justify-between gap-3">
+                                <div>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-[#475569] tabular-nums">
+                                            {{ plan.duration_days }} {{ plan.duration_days === 1 ? 'day' : 'days' }}
+                                        </span>
+                                        <span
+                                            v-if="plan.allowed_weekdays?.length"
+                                            class="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-[#475569]"
+                                        >
+                                            {{ formatAllowedWeekdayNames(plan.allowed_weekdays) }} only
+                                        </span>
+                                        <span
+                                            v-if="plan.eligible === false"
+                                            class="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700"
+                                        >
+                                            Ineligible
+                                        </span>
+                                    </div>
+                                    <h3 class="mt-2.5 font-serif text-lg font-medium text-[#0F172A]">
+                                        {{ plan.name }}
+                                    </h3>
+                                </div>
+
+                                <div class="flex items-center gap-2">
+                                    <span class="text-lg font-semibold text-[#0F172A] tabular-nums">
+                                        {{ formatCurrency(plan.price) }}
+                                    </span>
+                                    <span
+                                        class="flex h-5 w-5 items-center justify-center rounded-full border transition"
+                                        :class="
+                                            plan.eligible === false
+                                                ? 'border-slate-200 bg-slate-100'
+                                                : Number(selectedPlanId) === plan.id
+                                                    ? 'border-[#3B499B] bg-[#3B499B] text-white'
+                                                    : 'border-slate-300 bg-white'
+                                        "
+                                    >
+                                        <Check v-if="plan.eligible !== false && Number(selectedPlanId) === plan.id" class="h-3 w-3" :stroke-width="2" />
+                                    </span>
+                                </div>
+                            </div>
+
+                            <p class="mt-2 text-sm leading-relaxed text-[#475569]">
+                                {{ plan.description }}
+                            </p>
+
+                            <p
+                                v-if="plan.eligible === false && plan.ineligible_reason"
+                                class="mt-3 rounded-md border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs font-medium text-rose-700"
+                            >
+                                {{ plan.ineligible_reason }}
+                            </p>
+                            <p
+                                v-else-if="plan.requires_free_book || (!plan.all_genres && plan.allowed_genres?.length)"
+                                class="mt-3 text-xs text-[#64748B]"
+                            >
+                                <template v-if="plan.requires_free_book">
+                                    Requires $0.00 book price
+                                </template>
+                                <template v-if="plan.requires_free_book && !plan.all_genres && plan.allowed_genres?.length">
+                                    ·
+                                </template>
+                                <template v-if="!plan.all_genres && plan.allowed_genres?.length">
+                                    Genres: {{ plan.allowed_genres.map((genre) => genre.name).join(', ') }}
+                                </template>
+                            </p>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 3. Choose Promotion Date -->
+                <div
+                    v-if="publishedBooks.length > 0"
+                    class="rounded-lg border border-slate-200 bg-white p-6 space-y-5"
+                >
+                    <div class="flex flex-wrap items-baseline justify-between gap-2">
+                        <h2 class="font-serif text-xl font-medium text-[#0F172A]">
+                            3. Choose promotion date
+                        </h2>
+                        <span
+                            v-if="selectedPlan?.allowed_weekdays?.length"
+                            class="text-xs font-medium text-[#3B499B]"
+                        >
+                            {{ formatAllowedWeekdayNames(selectedPlan.allowed_weekdays) }} starts only
+                        </span>
+                    </div>
+
+                    <div
+                        v-if="dateSwitchNotice"
+                        class="flex items-start gap-2.5 rounded-md border border-slate-200 bg-[#F8FAFC] px-3.5 py-3 text-xs text-[#475569]"
+                        role="status"
+                    >
+                        <Info class="mt-0.5 h-4 w-4 shrink-0 text-[#3B499B]" :stroke-width="1.5" />
+                        <span>{{ dateSwitchNotice }}</span>
+                    </div>
+
+                    <div
+                        v-if="blockedWindows.length > 0"
+                        class="rounded-md border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900"
+                    >
+                        <div class="flex items-start gap-2.5">
+                            <Info class="mt-0.5 h-4 w-4 shrink-0 text-amber-700" :stroke-width="1.5" />
+                            <div>
+                                <p class="font-medium">
+                                    30-day spacing applies to existing paid promotions for "{{ selectedBook?.title }}"
+                                </p>
+                                <ul class="mt-1 space-y-0.5 text-amber-800 tabular-nums">
+                                    <li v-for="(windowItem, index) in blockedWindows" :key="index">
+                                        {{ windowItem.plan_name }} on {{ formatDisplayDate(windowItem.source_promotion_date) }}
+                                        (blocked {{ formatDisplayDate(windowItem.start_date) }} – {{ formatDisplayDate(windowItem.end_date) }})
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    <FormField
+                        id="promote-date"
+                        label="Promotion start date"
+                        :error="getError('promotion_date')"
+                        :hint="
+                            selectedPlan?.allowed_weekdays?.length
+                                ? `Available on ${formatAllowedWeekdayNames(selectedPlan.allowed_weekdays)} only. Promotions must be at least 30 days apart.`
+                                : 'Choose today or a future date at least 30 days apart from any existing promotion for this book.'
+                        "
+                        required
+                    >
+                        <template #default="{ fieldId, hasError }">
+                            <div
+                                class="bookboost-datepicker"
+                                :class="{ 'bookboost-datepicker--error': hasError }"
+                            >
+                                <VueDatePicker
+                                    v-model="promotionDate"
+                                    :time-config="{ enableTimePicker: false }"
+                                    model-type="yyyy-MM-dd"
+                                    :formats="{ input: 'MMM d, yyyy' }"
+                                    :auto-apply="true"
+                                    :min-date="minPickerDate"
+                                    :start-date="pickerStartDate"
+                                    :filters="{ weekDays: disabledPickerWeekdays }"
+                                    :disabled-dates="isPickerDateDisabled"
+                                    :disabled="!selectedBook || !selectedPlan || selectedPlan.eligible === false || promotionsStore.eligibilityLoading"
+                                    :input-attrs="{ id: fieldId, clearable: false }"
+                                    placeholder="Select an eligible start date"
+                                    @update:model-value="handleDatePicked"
+                                />
+                            </div>
+                        </template>
+                    </FormField>
                 </div>
             </div>
 
@@ -701,15 +1102,15 @@ onBeforeUnmount(() => {
                             </dd>
                         </div>
                         <div class="flex items-start justify-between gap-4">
-                            <dt class="text-[#64748B]">Plan</dt>
+                            <dt class="text-[#64748B]">Package</dt>
                             <dd class="text-right font-medium text-[#0F172A]">
-                                {{ selectedPlan?.name || 'None selected' }}
+                                {{ selectedPlan && selectedPlan.eligible !== false ? selectedPlan.name : 'None selected' }}
                             </dd>
                         </div>
                         <div class="flex items-start justify-between gap-4">
                             <dt class="text-[#64748B]">Duration</dt>
                             <dd class="text-right text-[#0F172A] tabular-nums">
-                                <template v-if="selectedPlan">
+                                <template v-if="selectedPlan && selectedPlan.eligible !== false">
                                     {{ selectedPlan.duration_days }} {{ selectedPlan.duration_days === 1 ? 'day' : 'days' }}
                                 </template>
                                 <template v-else>—</template>
@@ -732,7 +1133,7 @@ onBeforeUnmount(() => {
                     <div class="mt-5 flex items-baseline justify-between border-t border-slate-200 pt-4">
                         <span class="text-sm font-medium text-[#0F172A]">Total due</span>
                         <span class="font-serif text-2xl font-medium text-[#0F172A] tabular-nums">
-                            {{ selectedPlan ? formatCurrency(selectedPlan.price) : '$0.00' }}
+                            {{ selectedPlan && selectedPlan.eligible !== false ? formatCurrency(selectedPlan.price) : '$0.00' }}
                         </span>
                     </div>
 
@@ -831,12 +1232,12 @@ onBeforeUnmount(() => {
                     <button
                         v-if="!paidOrderTokenAwaitingConfirm"
                         type="button"
-                        :disabled="paymentSubmitting || promotionsStore.confirmLoading"
+                        :disabled="paymentSubmitting || promotionsStore.confirmLoading || promotionsStore.cancelLoading"
                         class="mt-6 inline-flex items-center gap-1.5 text-xs font-medium text-[#3B499B] transition hover:text-[#2E3A7E] disabled:opacity-50"
                         @click="goBackToSelection"
                     >
                         <ArrowLeft class="h-3.5 w-3.5" :stroke-width="1.5" />
-                        <span>Change plan, book, or date</span>
+                        <span>{{ promotionsStore.cancelLoading ? 'Cancelling pending order...' : 'Change plan, book, or date' }}</span>
                     </button>
                 </div>
             </div>
@@ -949,3 +1350,46 @@ onBeforeUnmount(() => {
         </div>
     </section>
 </template>
+
+<style>
+.bookboost-datepicker {
+    --dp-font-family: var(--font-sans);
+    --dp-border-radius: 6px;
+    --dp-cell-border-radius: 6px;
+    --dp-font-size: 0.875rem;
+    --dp-preview-font-size: 0.75rem;
+    --dp-input-padding: 8px 14px 8px 36px;
+    --dp-input-icon-padding: 36px;
+    --dp-primary-color: #3B499B;
+    --dp-primary-disabled-color: #93A0D3;
+    --dp-primary-text-color: #FFFFFF;
+    --dp-text-color: #0F172A;
+    --dp-border-color: #E2E8F0;
+    --dp-menu-border-color: #E2E8F0;
+    --dp-border-color-hover: #CBD5E1;
+    --dp-border-color-focus: #3B499B;
+    --dp-hover-color: #F1F5F9;
+    --dp-hover-text-color: #0F172A;
+    --dp-hover-icon-color: #0F172A;
+    --dp-disabled-color: #F8FAFC;
+    --dp-disabled-color-text: #CBD5E1;
+    --dp-secondary-color: #94A3B8;
+    --dp-icon-color: #64748B;
+    --dp-danger-color: #FB7185;
+}
+
+.bookboost-datepicker--error {
+    --dp-border-color: #FB7185;
+    --dp-border-color-hover: #F43F5E;
+    --dp-border-color-focus: #F43F5E;
+}
+
+.bookboost-datepicker .dp--menu {
+    box-shadow: 0 10px 25px -5px rgb(15 23 42 / 0.08), 0 4px 10px -6px rgb(15 23 42 / 0.05);
+}
+
+.bookboost-datepicker .dp--cell-disabled {
+    color: #CBD5E1;
+    background-color: #F8FAFC;
+}
+</style>

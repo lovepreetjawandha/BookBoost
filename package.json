@@ -19,6 +19,7 @@
     "dependencies": {
         "@stripe/stripe-js": "^10.5.0",
         "@vitejs/plugin-vue": "^6.1.1",
+        "@vuepic/vue-datepicker": "^14.1.0",
         "axios": "^1.22.0",
         "lucide-vue-next": "^1.0.0",
         "pinia": "^4.1.0",
