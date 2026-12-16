@@ -1,7 +1,9 @@
 <?php
 
+use App\Http\Controllers\Api\AdminCampaignController;
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\AdminGenreController;
+use App\Http\Controllers\Api\AdminNotificationController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AuthorBookController;
 use App\Http\Controllers\Api\AuthorPromotionController;
@@ -72,6 +74,17 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::post('/genres', [AdminGenreController::class, 'store']);
     Route::patch('/genres/{genre}', [AdminGenreController::class, 'update']);
     Route::delete('/genres/{genre}', [AdminGenreController::class, 'destroy']);
+
+    Route::get('/campaigns/analytics', [AdminCampaignController::class, 'analytics']);
+    Route::post('/campaigns/run', [AdminCampaignController::class, 'run']);
+    Route::get('/campaigns/export/summary', [AdminCampaignController::class, 'exportSummary']);
+    Route::get('/campaigns', [AdminCampaignController::class, 'index']);
+    Route::get('/campaigns/{campaign}/deliveries', [AdminCampaignController::class, 'deliveries']);
+    Route::post('/campaigns/{campaign}/retry-failed', [AdminCampaignController::class, 'retryFailed']);
+    Route::get('/campaigns/{campaign}/export/deliveries', [AdminCampaignController::class, 'exportDeliveries']);
+
+    Route::get('/notifications', [AdminNotificationController::class, 'index']);
+    Route::post('/notifications/{notification}/read', [AdminNotificationController::class, 'markRead']);
 });
 
 Route::post('/webhooks/stripe', StripeWebhookController::class);
