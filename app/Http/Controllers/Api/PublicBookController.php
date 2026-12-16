@@ -49,6 +49,7 @@ class PublicBookController extends Controller
                 ->published()
                 ->with([
                     'author:id,name',
+                    'genre:id,name,slug',
                     'activePromotionOrder.plan:id,name,duration_days',
                 ])
                 ->select('books.*')
@@ -118,6 +119,7 @@ class PublicBookController extends Controller
 
         $book->load([
             'author:id,name',
+            'genre:id,name,slug',
             'activePromotionOrder.plan:id,name,duration_days',
         ]);
 

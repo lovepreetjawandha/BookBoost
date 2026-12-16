@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Book;
+use App\Models\Genre;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
@@ -24,10 +25,21 @@ function createAuthorBooksTestUser(string $role = User::ROLE_AUTHOR, string $nam
     return $user;
 }
 
+function ensureAuthorBooksTestGenre(string $slug = 'romance', string $name = 'Romance', bool $active = true): Genre
+{
+    return Genre::updateOrCreate(
+        ['slug' => $slug],
+        ['name' => $name, 'active' => $active]
+    );
+}
+
 function createAuthorBooksTestBook(User $author, array $overrides = []): Book
 {
+    $genreId = $overrides['genre_id'] ?? ensureAuthorBooksTestGenre()->id;
+
     return Book::create(array_merge([
         'user_id' => $author->id,
+        'genre_id' => $genreId,
         'title' => 'Author Book '.uniqid('', true),
         'description' => 'A detailed book description for testing.',
         'cover_image' => null,
@@ -42,6 +54,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
     $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Primary Author', 'primary');
     $otherAuthor = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Other Author', 'other');
 
+    $genre = ensureAuthorBooksTestGenre();
     $otherBook = createAuthorBooksTestBook($otherAuthor, ['title' => 'Other Author Book']);
     $existingOwnBook = createAuthorBooksTestBook($author, ['title' => 'Existing Own Book']);
 
@@ -54,6 +67,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
     $createResponse = $this->withToken($token)->post('/api/author/books', [
         'title' => '  <b>The Clockwork</b> <script>x</script>Atlas  ',
         'description' => '<p>A thrilling <strong>steamboat</strong> adventure across uncharted islands.</p>',
+        'genre_id' => $genre->id,
         'price' => '24.50',
         'status' => Book::STATUS_PUBLISHED,
         'cover_image' => $originalUpload,
@@ -111,7 +125,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
     $returnedIds = collect($listResponse->json('data'))->pluck('id')->all();
     expect($returnedIds)->toContain($createdBookId, $existingOwnBook->id)
         ->and($returnedIds)->not->toContain($otherBook->id)
-        ->and(count($queries))->toBeLessThanOrEqual(6);
+        ->and(count($queries))->toBeLessThanOrEqual(8);
 
     // Show own book
     $this->withToken($token)->getJson("/api/author/books/{$createdBookToken}")
@@ -135,6 +149,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
         '_method' => 'PUT',
         'title' => '<i>Updated Clockwork Atlas</i>',
         'description' => '<p>Updated comprehensive description for the revised edition.</p>',
+        'genre_id' => $genre->id,
         'price' => '29.99',
         'status' => Book::STATUS_DRAFT,
         'cover_image' => $replacementUpload,
@@ -168,6 +183,7 @@ test('author_can_create_update_with_multipart_and_delete_own_book', function () 
     $this->withToken($token)->putJson("/api/author/books/{$createdBookToken}", [
         'title' => 'Updated Without Cover Change',
         'description' => 'Keeping the existing cover file intact on metadata update.',
+        'genre_id' => $genre->id,
         'price' => '19.00',
         'status' => Book::STATUS_PUBLISHED,
     ])->assertOk();
@@ -275,6 +291,7 @@ test('upload_rejects_non_image_or_spoofed_php_payload_and_oversized_files', func
 
     $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Upload Tester', 'upload-sec');
     $token = $author->createToken('test')->plainTextToken;
+    $genre = ensureAuthorBooksTestGenre();
 
     // 1. Plain PHP payload renamed to .jpg
     $spoofedPhp = UploadedFile::fake()->createWithContent('shell.jpg', '<?php system($_GET["cmd"]); ?>');
@@ -282,6 +299,7 @@ test('upload_rejects_non_image_or_spoofed_php_payload_and_oversized_files', func
     $this->withToken($token)->post('/api/author/books', [
         'title' => 'Valid Book Title',
         'description' => 'Valid description with more than ten characters.',
+        'genre_id' => $genre->id,
         'price' => '12.50',
         'cover_image' => $spoofedPhp,
     ], ['Accept' => 'application/json'])
@@ -295,6 +313,7 @@ test('upload_rejects_non_image_or_spoofed_php_payload_and_oversized_files', func
     $this->withToken($token)->post('/api/author/books', [
         'title' => 'Valid Book Title Two',
         'description' => 'Valid description with more than ten characters.',
+        'genre_id' => $genre->id,
         'price' => '12.50',
         'cover_image' => $polyglotJpg,
     ], ['Accept' => 'application/json'])
@@ -308,6 +327,7 @@ test('upload_rejects_non_image_or_spoofed_php_payload_and_oversized_files', func
     $this->withToken($token)->post('/api/author/books', [
         'title' => 'Valid Book Title Three',
         'description' => 'Valid description with more than ten characters.',
+        'genre_id' => $genre->id,
         'price' => '12.50',
         'cover_image' => $oversized,
     ], ['Accept' => 'application/json'])
@@ -394,6 +414,7 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
 
     $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Lifecycle Author', 'cover-lifecycle');
     $token = $author->createToken('test')->plainTextToken;
+    $genre = ensureAuthorBooksTestGenre();
 
     // 1. Store fails during DB create -> newly uploaded cover file must be cleaned up
     $failCreate = true;
@@ -407,6 +428,7 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
         $this->withToken($token)->post('/api/author/books', [
             'title' => 'Failed Store Book',
             'description' => 'Valid book description for failed store lifecycle test.',
+            'genre_id' => $genre->id,
             'price' => '19.99',
             'cover_image' => UploadedFile::fake()->image('store-fail.png', 200, 300),
         ], ['Accept' => 'application/json'])
@@ -438,6 +460,7 @@ test('cover_lifecycle_cleans_up_new_upload_and_preserves_prior_cover_when_db_wri
             '_method' => 'PUT',
             'title' => 'Attempted Replacement Title',
             'description' => 'Valid book description for failed update lifecycle test.',
+            'genre_id' => $genre->id,
             'price' => '24.99',
             'cover_image' => UploadedFile::fake()->image('update-fail.png', 200, 300),
         ], ['Accept' => 'application/json'])
@@ -478,10 +501,12 @@ test('author_can_upload_additional_allowed_image_formats_and_cover_version_chang
 
     $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Format Author', 'format-author');
     $token = $author->createToken('test')->plainTextToken;
+    $genre = ensureAuthorBooksTestGenre();
 
     $bookWithoutCover = $this->withToken($token)->postJson('/api/author/books', [
         'title' => 'No Cover Yet',
         'description' => 'Book created without a cover image first.',
+        'genre_id' => $genre->id,
         'price' => '15.00',
         'status' => Book::STATUS_PUBLISHED,
     ])->assertCreated();
@@ -502,6 +527,7 @@ test('author_can_upload_additional_allowed_image_formats_and_cover_version_chang
             '_method' => 'PUT',
             'title' => "Book With {$ext} Cover",
             'description' => 'Book description updated alongside cover format replacement.',
+            'genre_id' => $genre->id,
             'price' => '18.50',
             'status' => Book::STATUS_PUBLISHED,
             'cover_image' => $upload,
@@ -527,6 +553,7 @@ test('upload_rejects_disallowed_formats_such_as_svg_with_clear_allowed_formats_m
 
     $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'SVG Reject Author', 'svg-reject');
     $token = $author->createToken('test')->plainTextToken;
+    $genre = ensureAuthorBooksTestGenre();
 
     $svgUpload = UploadedFile::fake()->createWithContent(
         'cover.svg',
@@ -536,6 +563,7 @@ test('upload_rejects_disallowed_formats_such_as_svg_with_clear_allowed_formats_m
     $response = $this->withToken($token)->post('/api/author/books', [
         'title' => 'Disallowed Format Book',
         'description' => 'Trying to upload an SVG file as cover artwork.',
+        'genre_id' => $genre->id,
         'price' => '12.00',
         'cover_image' => $svgUpload,
     ], ['Accept' => 'application/json']);
@@ -552,4 +580,251 @@ test('upload_rejects_disallowed_formats_such_as_svg_with_clear_allowed_formats_m
         ->and($coverError)->toContain('BMP')
         ->and($coverError)->toContain('AVIF')
         ->and(Storage::disk('local')->allFiles('covers'))->toBeEmpty();
+});
+
+test('author book creation and update require valid active genre and allow keeping deactivated own genre', function () {
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Genre Validation Author', 'genre-val');
+    $token = $author->createToken('test')->plainTextToken;
+
+    $activeRomance = ensureAuthorBooksTestGenre('romance', 'Romance', true);
+    $inactiveGenre = Genre::create([
+        'name' => 'Archived Niche '.uniqid(),
+        'slug' => 'archived-niche-'.uniqid(),
+        'active' => false,
+    ]);
+    $otherInactiveGenre = Genre::create([
+        'name' => 'Another Archived '.uniqid(),
+        'slug' => 'another-archived-'.uniqid(),
+        'active' => false,
+    ]);
+
+    // Missing genre_id on store -> 422
+    $this->withToken($token)->postJson('/api/author/books', [
+        'title' => 'Missing Genre Book',
+        'description' => 'Description with enough characters.',
+        'price' => '0.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    // Inactive genre_id on store -> 422
+    $this->withToken($token)->postJson('/api/author/books', [
+        'title' => 'Inactive Genre Book',
+        'description' => 'Description with enough characters.',
+        'genre_id' => $inactiveGenre->id,
+        'price' => '0.00',
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    // Non-existent genre_id on store -> 422
+    $this->withToken($token)->postJson('/api/author/books', [
+        'title' => 'Nonexistent Genre Book',
+        'description' => 'Description with enough characters.',
+        'genre_id' => 99999999,
+        'price' => '0.00',
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    // Valid $0.00 book with active genre succeeds and BookResource includes genre
+    $createRes = $this->withToken($token)->postJson('/api/author/books', [
+        'title' => 'Free Romance Hit',
+        'description' => 'A free romance novel with a valid genre.',
+        'genre_id' => $activeRomance->id,
+        'price' => '0.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $createRes->assertCreated()
+        ->assertJson([
+            'success' => true,
+            'data' => [
+                'price' => '0.00',
+                'genre_id' => $activeRomance->id,
+                'genre' => [
+                    'id' => $activeRomance->id,
+                    'name' => $activeRomance->name,
+                    'slug' => $activeRomance->slug,
+                ],
+                'promotion_lock' => null,
+            ],
+        ]);
+
+    $bookToken = $createRes->json('data.public_token');
+
+    // Missing genre_id on update -> 422
+    $this->withToken($token)->putJson("/api/author/books/{$bookToken}", [
+        'title' => 'Missing Genre On Update',
+        'description' => 'Description with enough characters.',
+        'price' => '0.00',
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    // Deactivate a book's current genre: author can keep it, cannot switch to a different inactive genre
+    $deactivatedOwnGenre = Genre::create([
+        'name' => 'Soon Deactivated '.uniqid(),
+        'slug' => 'soon-deactivated-'.uniqid(),
+        'active' => true,
+    ]);
+
+    $legacyBook = createAuthorBooksTestBook($author, [
+        'genre_id' => $deactivatedOwnGenre->id,
+        'price' => '9.99',
+    ]);
+    $deactivatedOwnGenre->update(['active' => false]);
+
+    $this->withToken($token)->putJson("/api/author/books/{$legacyBook->public_token}", [
+        'title' => 'Kept Deactivated Genre',
+        'description' => 'Updating title while keeping previously assigned deactivated genre.',
+        'genre_id' => $deactivatedOwnGenre->id,
+        'price' => '9.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ])->assertOk()
+        ->assertJsonPath('data.genre_id', $deactivatedOwnGenre->id);
+
+    $this->withToken($token)->putJson("/api/author/books/{$legacyBook->public_token}", [
+        'title' => 'Switch To Other Inactive',
+        'description' => 'Attempting to switch to a different inactive genre.',
+        'genre_id' => $otherInactiveGenre->id,
+        'price' => '9.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+});
+
+test('author book updates enforce edit locks while paid or live pending promotions exist', function () {
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Lock Author', 'book-edit-lock');
+    $token = $author->createToken('test')->plainTextToken;
+    $today = CarbonImmutable::today();
+
+    $romance = ensureAuthorBooksTestGenre('romance', 'Romance', true);
+    $horror = ensureAuthorBooksTestGenre('horror', 'Horror', true);
+
+    $pillowtalk = PromotionPlan::updateOrCreate(
+        ['slug' => 'pillowtalkbooks'],
+        [
+            'name' => 'Pillowtalkbooks',
+            'price' => '19.00',
+            'duration_days' => 1,
+            'description' => 'Romance feature.',
+            'active' => true,
+            'all_genres' => false,
+            'requires_free_book' => false,
+            'allowed_weekdays' => null,
+            'cooldown_days' => 30,
+        ]
+    );
+    $pillowtalk->genres()->sync([$romance->id]);
+
+    $permaFree = PromotionPlan::updateOrCreate(
+        ['slug' => 'perma-free'],
+        [
+            'name' => 'Perma Free',
+            'price' => '15.00',
+            'duration_days' => 1,
+            'description' => 'Free book Tuesday feature.',
+            'active' => true,
+            'all_genres' => true,
+            'requires_free_book' => true,
+            'allowed_weekdays' => [2],
+            'cooldown_days' => 30,
+        ]
+    );
+    $permaFree->genres()->sync([]);
+
+    // 1. Live pending Perma Free booking locks price at $0.00 and status at published
+    $freeBook = createAuthorBooksTestBook($author, [
+        'genre_id' => $romance->id,
+        'price' => '0.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $pendingPermaOrder = PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $freeBook->id,
+        'plan_id' => $permaFree->id,
+        'promotion_date' => $today->next(CarbonImmutable::TUESDAY),
+        'promotion_ends_at' => $today->next(CarbonImmutable::TUESDAY)->addDay(),
+        'amount' => '15.00',
+        'status' => PromotionOrder::STATUS_PENDING,
+        'stripe_payment_intent_id' => 'pi_feat_perma_pend_'.uniqid('', true),
+        'expires_at' => now()->addMinutes(20),
+    ]);
+
+    $this->withToken($token)->putJson("/api/author/books/{$freeBook->public_token}", [
+        'title' => 'Attempt Raise Price',
+        'description' => 'Trying to raise price while Perma Free is pending.',
+        'genre_id' => $romance->id,
+        'price' => '5.00',
+        'status' => Book::STATUS_PUBLISHED,
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['price']]);
+
+    // Paid Perma Free booking also locks price at $0.00 and blocks draft
+    $pendingPermaOrder->update([
+        'status' => PromotionOrder::STATUS_PAID,
+        'paid_at' => now(),
+        'expires_at' => null,
+    ]);
+
+    $this->withToken($token)->putJson("/api/author/books/{$freeBook->public_token}", [
+        'title' => 'Attempt Draft',
+        'description' => 'Trying to switch to draft while promotion is paid.',
+        'genre_id' => $romance->id,
+        'price' => '0.00',
+        'status' => Book::STATUS_DRAFT,
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['status']]);
+
+    // 2. Active Pillowtalkbooks booking locks genre_id and status, while title/description remain editable
+    $romanceBook = createAuthorBooksTestBook($author, [
+        'genre_id' => $romance->id,
+        'price' => '4.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $romanceBook->id,
+        'plan_id' => $pillowtalk->id,
+        'promotion_date' => $today,
+        'promotion_ends_at' => $today->addDay(),
+        'amount' => '19.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_feat_pillow_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    $this->withToken($token)->putJson("/api/author/books/{$romanceBook->public_token}", [
+        'title' => 'Attempt Switch Genre',
+        'description' => 'Trying to change genre away from Romance.',
+        'genre_id' => $horror->id,
+        'price' => '4.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['genre_id']]);
+
+    // Show endpoint includes promotion_lock metadata
+    $showRes = $this->withToken($token)->getJson("/api/author/books/{$romanceBook->public_token}")
+        ->assertOk();
+    expect($showRes->json('data.promotion_lock.locked_fields'))->toContain('status', 'genre_id');
+
+    // Editing title and description while keeping locked fields succeeds
+    $this->withToken($token)->putJson("/api/author/books/{$romanceBook->public_token}", [
+        'title' => 'Allowed Title Refinement',
+        'description' => 'Allowed description refinement while promotion is active.',
+        'genre_id' => $romance->id,
+        'price' => '6.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.title', 'Allowed Title Refinement')
+        ->assertJsonPath('data.price', '6.99');
 });

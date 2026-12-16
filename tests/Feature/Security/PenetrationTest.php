@@ -2,6 +2,7 @@
 
 use App\Models\Book;
 use App\Models\ContactInquiry;
+use App\Models\Genre;
 use App\Models\PromotionOrder;
 use App\Models\PromotionPlan;
 use App\Models\User;
@@ -30,8 +31,14 @@ function createPentestUser(string $role = User::ROLE_AUTHOR, string $name = 'Pen
 
 function createPentestBook(User $author, array $overrides = []): Book
 {
+    $genreId = $overrides['genre_id'] ?? Genre::updateOrCreate(
+        ['slug' => 'romance'],
+        ['name' => 'Romance', 'active' => true]
+    )->id;
+
     return Book::create(array_merge([
         'user_id' => $author->id,
+        'genre_id' => $genreId,
         'title' => 'Pentest Book '.uniqid('', true),
         'description' => 'A legitimate book description used for security verification.',
         'cover_image' => null,
@@ -201,10 +208,12 @@ test('mass assignment cannot escalate role during registration or reassign book 
 
     // Attempt to create and update a book with another author's user_id
     $victim = createPentestUser(User::ROLE_AUTHOR, 'Victim Author', 'victim');
+    $genre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
 
     $createRes = $this->withToken($malloryToken)->postJson('/api/author/books', [
         'user_id' => $victim->id,
         'id' => 999999,
+        'genre_id' => $genre->id,
         'title' => 'Ownership Spoof Attempt',
         'description' => 'Trying to assign this book to another author account.',
         'price' => '15.00',
@@ -223,6 +232,7 @@ test('mass assignment cannot escalate role during registration or reassign book 
 
     $this->withToken($malloryToken)->putJson("/api/author/books/{$createdBookToken}", [
         'user_id' => $victim->id,
+        'genre_id' => $genre->id,
         'title' => 'Updated Ownership Spoof Attempt',
         'description' => 'Trying to transfer book ownership during update.',
         'price' => '18.00',
@@ -266,10 +276,12 @@ test('stored xss payloads are stripped across contact, book, and admin reply inp
     // 2. Book create & update strip XSS tags and serve sanitized content publicly
     $author = createPentestUser(User::ROLE_AUTHOR, 'XSS Author', 'xss-author');
     $authorToken = $author->createToken('test')->plainTextToken;
+    $genre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
 
     $bookRes = $this->withToken($authorToken)->postJson('/api/author/books', [
         'title' => '<script>alert(1)</script>Clean <b>Title</b>',
         'description' => '<img src=x onerror=alert(1)>A thrilling story with <script>evil()</script>clean prose.',
+        'genre_id' => $genre->id,
         'price' => '12.00',
         'status' => Book::STATUS_PUBLISHED,
     ]);
@@ -287,6 +299,7 @@ test('stored xss payloads are stripped across contact, book, and admin reply inp
     $this->withToken($authorToken)->putJson("/api/author/books/{$bookToken}", [
         'title' => '<svg/onload=alert(1)>Revised Clean Title',
         'description' => '<script>fetch("//evil.test")</script>Updated clean description with sufficient length.',
+        'genre_id' => $genre->id,
         'price' => '15.00',
         'status' => Book::STATUS_PUBLISHED,
     ])->assertOk();
@@ -385,6 +398,7 @@ test('spoofed and oversized cover image uploads are rejected without storing fil
 
     $author = createPentestUser(User::ROLE_AUTHOR, 'Upload Pentester', 'upload-pentest');
     $token = $author->createToken('test')->plainTextToken;
+    $genre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
 
     $spoofedUploads = [
         UploadedFile::fake()->createWithContent('shell.jpg', '<?php system($_GET["cmd"]); ?>'),
@@ -397,6 +411,7 @@ test('spoofed and oversized cover image uploads are rejected without storing fil
         $this->withToken($token)->post('/api/author/books', [
             'title' => "Upload Rejection Test {$index}",
             'description' => 'Valid description to isolate file validation rules.',
+            'genre_id' => $genre->id,
             'price' => '19.99',
             'cover_image' => $file,
         ], ['Accept' => 'application/json'])
@@ -625,10 +640,12 @@ test('client_cannot_forge_or_overwrite_public_token_via_mass_assignment', functi
 
     $author = createPentestUser(User::ROLE_AUTHOR, 'Token Forge Author', 'token-forge');
     $authorToken = $author->createToken('test')->plainTextToken;
+    $genre = Genre::updateOrCreate(['slug' => 'romance'], ['name' => 'Romance', 'active' => true]);
 
     // 1. Create book with forged public_token -> server generates opaque 24-char token
     $createRes = $this->withToken($authorToken)->postJson('/api/author/books', [
         'public_token' => $forgedToken,
+        'genre_id' => $genre->id,
         'title' => 'Mass Assignment Token Guard Book',
         'description' => 'Ensuring public_token cannot be supplied by the client on creation.',
         'price' => '16.50',
@@ -647,6 +664,7 @@ test('client_cannot_forge_or_overwrite_public_token_via_mass_assignment', functi
     // 2. Update book with forged public_token -> existing token stays immutable
     $updateRes = $this->withToken($authorToken)->putJson("/api/author/books/{$originalToken}", [
         'public_token' => $forgedToken,
+        'genre_id' => $genre->id,
         'title' => 'Updated Token Guard Book',
         'description' => 'Ensuring public_token remains immutable during book updates.',
         'price' => '18.50',

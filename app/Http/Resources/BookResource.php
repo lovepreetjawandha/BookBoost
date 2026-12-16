@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Book;
+use App\Services\PromotionEligibilityService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -28,11 +29,19 @@ class BookResource extends JsonResource
             ? $this->author
             : $this->author()->select(['id', 'name'])->first();
 
+        $genre = $this->relationLoaded('genre')
+            ? $this->genre
+            : ($this->genre_id !== null ? $this->genre()->select(['id', 'name', 'slug'])->first() : null);
+
+        $includePromotionLock = $this->resource->relationLoaded('promotionOrders')
+            || ($request->is('api/author/*') && $request->user()?->id === $this->user_id);
+
         $activePlan = $activePromotion?->plan;
 
         return [
             'id' => $this->id,
             'public_token' => $this->public_token,
+            'genre_id' => $this->genre_id,
             'title' => $this->title,
             'description' => $this->description,
             'price' => number_format((float) $this->price, 2, '.', ''),
@@ -51,6 +60,15 @@ class BookResource extends JsonResource
                 'id' => $author->id,
                 'name' => $author->name,
             ] : null,
+            'genre' => $genre ? [
+                'id' => $genre->id,
+                'name' => $genre->name,
+                'slug' => $genre->slug,
+            ] : null,
+            'promotion_lock' => $this->when(
+                $includePromotionLock,
+                fn (): ?array => app(PromotionEligibilityService::class)->getBookEditLock($this->resource)
+            ),
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

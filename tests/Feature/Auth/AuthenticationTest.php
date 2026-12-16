@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Book;
+use App\Models\Genre;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -395,6 +396,11 @@ test('stateful_spa_login_uses_httponly_session_cookie_without_exposing_token_and
 
         app('auth')->forgetGuards();
 
+        $csrfGenre = Genre::updateOrCreate(
+            ['slug' => 'romance'],
+            ['name' => 'Romance', 'active' => true]
+        );
+
         $this->withCredentials()
             ->withUnencryptedCookies([
                 $sessionCookieName => $authSessionCookie->getValue(),
@@ -403,6 +409,7 @@ test('stateful_spa_login_uses_httponly_session_cookie_without_exposing_token_and
             ->postJson('/api/author/books', [
                 'title' => 'CSRF Blocked Book',
                 'description' => 'Should fail without X-XSRF-TOKEN header.',
+                'genre_id' => $csrfGenre->id,
                 'price' => '19.99',
                 'status' => Book::STATUS_DRAFT,
             ], $originHeaders)
@@ -418,6 +425,7 @@ test('stateful_spa_login_uses_httponly_session_cookie_without_exposing_token_and
             ->postJson('/api/author/books', [
                 'title' => 'CSRF Verified Book',
                 'description' => 'Succeeds with valid X-XSRF-TOKEN header and session cookie.',
+                'genre_id' => $csrfGenre->id,
                 'price' => '19.99',
                 'status' => Book::STATUS_DRAFT,
             ], array_merge($originHeaders, [

@@ -20,7 +20,7 @@ pest()->extend(TestCase::class)
     ->beforeEach(function () {
         Cache::flush();
     })
-    ->in('Feature', 'Unit/Models');
+    ->in('Feature', 'Unit/Models', 'Unit/Services');
 
 /*
 |--------------------------------------------------------------------------
