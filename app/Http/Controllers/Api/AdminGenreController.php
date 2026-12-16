@@ -20,15 +20,34 @@ use Illuminate\Support\Facades\DB;
 class AdminGenreController extends Controller
 {
     /**
-     * List all genres sorted alphabetically by name with book counts.
+     * List genres sorted alphabetically by name with book counts (paginated when page or per_page is supplied).
      */
     public function index(Request $request): JsonResponse
     {
-        $genres = Genre::query()
+        $query = Genre::query()
             ->withCount('books')
             ->orderBy('name')
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
+
+        if ($request->has('page') || $request->has('per_page')) {
+            $rawPerPage = $request->input('per_page');
+            $perPage = is_numeric($rawPerPage) ? max(1, min(50, (int) $rawPerPage)) : 12;
+            $page = max(1, (int) $request->input('page', 1));
+
+            $paginator = $query->paginate($perPage, ['*'], 'page', $page);
+
+            return ApiResponse::successResponse(
+                GenreResource::collection($paginator->items())->resolve($request),
+                [
+                    'current_page' => $paginator->currentPage(),
+                    'last_page' => $paginator->lastPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                ]
+            );
+        }
+
+        $genres = $query->get();
 
         return ApiResponse::successResponse(
             GenreResource::collection($genres)->resolve($request)

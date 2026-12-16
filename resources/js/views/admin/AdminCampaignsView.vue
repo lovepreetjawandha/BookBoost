@@ -77,6 +77,7 @@ const deliveryFilter = ref('all');
 const deliverySearch = ref('');
 const deliveryPage = ref(1);
 const campaignPage = ref(1);
+const notificationPage = ref(1);
 
 const loadError = ref('');
 const deliveriesError = ref('');
@@ -318,16 +319,22 @@ async function loadDeliveries(campaignToken = selectedCampaignToken.value, page 
     }
 }
 
-async function loadNotifications() {
+async function loadNotifications(page = notificationPage.value) {
+    notificationPage.value = page;
+
     try {
-        await adminStore.fetchNotifications({ page: 1, per_page: 6 });
+        await adminStore.fetchNotifications({ page, per_page: 4 });
     } catch {
         // Non-blocking strip.
     }
 }
 
 async function refreshAnalyticsAndList() {
-    await Promise.all([loadAnalytics(), loadCampaignList(1), loadNotifications()]);
+    await Promise.all([
+        loadAnalytics(),
+        loadCampaignList(1),
+        loadNotifications(notificationPage.value),
+    ]);
 }
 
 function selectCampaignRow(campaign) {
@@ -616,7 +623,7 @@ onBeforeUnmount(() => {
                 <button
                     type="button"
                     class="inline-flex items-center gap-1.5 text-xs font-medium text-[#475569] transition hover:text-[#0F172A]"
-                    @click="loadNotifications"
+                    @click="loadNotifications(notificationPage)"
                 >
                     <RefreshCw class="h-3.5 w-3.5" :stroke-width="1.5" />
                     <span>Refresh</span>
@@ -625,7 +632,7 @@ onBeforeUnmount(() => {
 
             <ul class="mt-3 divide-y divide-slate-200/80 rounded-md border border-slate-200 bg-white">
                 <li
-                    v-for="item in adminStore.notifications.slice(0, 4)"
+                    v-for="item in adminStore.notifications"
                     :key="item.public_token"
                     class="flex flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center"
                 >
@@ -666,6 +673,12 @@ onBeforeUnmount(() => {
                     </span>
                 </li>
             </ul>
+
+            <Pagination
+                class="mt-4 pt-4"
+                :meta="adminStore.notificationsMeta"
+                @page-change="loadNotifications"
+            />
         </div>
 
         <!-- Power BI Slicer Bar -->

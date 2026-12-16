@@ -412,3 +412,41 @@ test('author genre listing returns only active genres ordered by name', function
     $sortedNames = $items->pluck('name')->sort()->values()->all();
     expect($names)->toBe($sortedNames);
 });
+
+test('admin genre listing supports optional server-side pagination when page or per_page is supplied', function () {
+    $admin = createGenreTestUser(User::ROLE_ADMIN, 'genre-paginated-admin');
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    for ($i = 1; $i <= 15; $i++) {
+        Genre::create([
+            'name' => sprintf('Paginated Genre %02d %s', $i, uniqid()),
+            'slug' => sprintf('paginated-genre-%02d-%s', $i, uniqid()),
+            'active' => true,
+        ]);
+    }
+
+    $page1 = $this->withToken($adminToken)->getJson('/api/admin/genres?page=1&per_page=10');
+    $page1->assertOk()
+        ->assertJsonStructure([
+            'success',
+            'data',
+            'meta' => ['current_page', 'last_page', 'per_page', 'total'],
+            'error',
+        ]);
+
+    expect($page1->json('meta.current_page'))->toBe(1)
+        ->and($page1->json('meta.per_page'))->toBe(10)
+        ->and($page1->json('meta.total'))->toBeGreaterThanOrEqual(15)
+        ->and($page1->json('meta.last_page'))->toBeGreaterThanOrEqual(2)
+        ->and(count($page1->json('data')))->toBe(10);
+
+    $page2 = $this->withToken($adminToken)->getJson('/api/admin/genres?page=2&per_page=10');
+    $page2->assertOk();
+
+    expect($page2->json('meta.current_page'))->toBe(2)
+        ->and(count($page2->json('data')))->toBeGreaterThanOrEqual(5);
+
+    $ids1 = collect($page1->json('data'))->pluck('id')->all();
+    $ids2 = collect($page2->json('data'))->pluck('id')->all();
+    expect(array_intersect($ids1, $ids2))->toBeEmpty();
+});

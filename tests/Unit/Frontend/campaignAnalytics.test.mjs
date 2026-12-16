@@ -417,4 +417,10 @@ test('router, navbar, campaign views, and public tracking wiring satisfy structu
     const catalogSource = await readFrontendFile('resources/js/views/public/CatalogView.vue');
     assert.doesNotMatch(catalogSource, /markCampaignProceeded/);
     assert.doesNotMatch(catalogSource, /campaigns\/track\/proceed/);
+
+    assert.match(campaignsViewSource, /notificationsMeta/);
+    assert.doesNotMatch(campaignsViewSource, /notifications\.slice\(/);
+
+    const adminStoreSource = await readFrontendFile('resources/js/stores/admin.js');
+    assert.match(adminStoreSource, /notificationsMeta/);
 });

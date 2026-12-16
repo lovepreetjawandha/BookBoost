@@ -39,6 +39,7 @@ export const useAdminStore = defineStore('admin', () => {
     const campaignRetryLoading = ref(false);
 
     const notifications = ref([]);
+    const notificationsMeta = ref(null);
     const notificationsUnreadCount = ref(0);
     const notificationsLoading = ref(false);
 
@@ -137,11 +138,15 @@ export const useAdminStore = defineStore('admin', () => {
         );
     }
 
-    async function fetchGenres() {
+    async function fetchGenres({ page = null, per_page = null } = {}) {
         genresLoading.value = true;
 
         try {
-            const response = await api.get('/admin/genres');
+            const requestConfig =
+                page !== null || per_page !== null
+                    ? { params: { page: page ?? 1, per_page: per_page ?? 12 } }
+                    : undefined;
+            const response = await api.get('/admin/genres', requestConfig);
             genres.value = response.data?.data ?? [];
             genresMeta.value = response.data?.meta ?? null;
             return genres.value;
@@ -312,6 +317,7 @@ export const useAdminStore = defineStore('admin', () => {
 
             const response = await api.get('/admin/notifications', { params });
             notifications.value = response.data?.data ?? [];
+            notificationsMeta.value = response.data?.meta ?? null;
             notificationsUnreadCount.value = Number(response.data?.meta?.unread_count ?? 0);
             return notifications.value;
         } finally {
@@ -386,6 +392,7 @@ export const useAdminStore = defineStore('admin', () => {
         campaignRunLoading,
         campaignRetryLoading,
         notifications,
+        notificationsMeta,
         notificationsUnreadCount,
         notificationsLoading,
         replyLoading,

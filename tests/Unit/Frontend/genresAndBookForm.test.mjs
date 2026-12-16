@@ -184,3 +184,41 @@ test('Genre badges and scheduled/cooldown promote locks appear across book lists
     assert.match(promoteSource, /bookPromotionBlock/);
     assert.match(promoteSource, /book_promotion_block/);
 });
+
+test('AdminGenresView paginates growing genre lists cleanly via useAdminStore', async () => {
+    setActivePinia(createPinia());
+    const adminStore = useAdminStore();
+    const originalAdapter = api.defaults.adapter;
+    const requests = [];
+
+    api.defaults.adapter = async (config) => {
+        requests.push({ url: config.url, params: config.params });
+        return {
+            data: {
+                success: true,
+                data: [{ id: 10, name: 'Sci-Fi', slug: 'sci-fi', active: true, books_count: 2 }],
+                meta: { current_page: 2, last_page: 3, per_page: 12, total: 30 },
+                error: null,
+            },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+        };
+    };
+
+    try {
+        await adminStore.fetchGenres({ page: 2, per_page: 12 });
+        assert.deepEqual(requests[0].params, { page: 2, per_page: 12 });
+        assert.equal(adminStore.genresMeta?.current_page, 2);
+        assert.equal(adminStore.genresMeta?.last_page, 3);
+        assert.equal(adminStore.genresMeta?.total, 30);
+    } finally {
+        api.defaults.adapter = originalAdapter;
+    }
+
+    const adminGenresSource = await readFrontendFile('resources/js/views/admin/AdminGenresView.vue');
+    assert.match(adminGenresSource, /import Pagination from/);
+    assert.match(adminGenresSource, /adminStore\.genresMeta/);
+    assert.match(adminGenresSource, /<Pagination/);
+});

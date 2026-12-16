@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { AlertCircle, Check, Pencil, Plus, Tag, Trash2, X } from 'lucide-vue-next';
 import ConfirmModal from '../../components/ConfirmModal.vue';
+import Pagination from '../../components/Pagination.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { useAdminStore } from '../../stores/admin';
@@ -27,8 +28,11 @@ const togglingGenreId = ref(null);
 const deleteModalOpen = ref(false);
 const genreToDelete = ref(null);
 const deleting = ref(false);
+const currentPage = ref(1);
 
-const totalCount = computed(() => adminStore.genres.length);
+const totalCount = computed(() =>
+    Number(adminStore.genresMeta?.total ?? adminStore.genres.length ?? 0),
+);
 const deleteModalMessage = computed(() =>
     genreToDelete.value
         ? `Delete "${genreToDelete.value.name}"? Genres referenced by existing books or promotion plans cannot be deleted.`
@@ -44,11 +48,12 @@ function extractGenreValidationMessage(error, fallback) {
     );
 }
 
-async function loadGenres() {
+async function loadGenres(page = currentPage.value) {
     loadError.value = '';
+    currentPage.value = page;
 
     try {
-        await adminStore.fetchGenres();
+        await adminStore.fetchGenres({ page, per_page: 12 });
     } catch (error) {
         if (error?.response?.status !== 429) {
             loadError.value = extractApiError(
@@ -97,6 +102,7 @@ async function handleCreateGenre() {
             `"${created?.name ?? trimmed}" has been added to the catalog.`,
             'Genre created',
         );
+        await loadGenres(currentPage.value);
     } catch (error) {
         const status = error?.response?.status;
         if (status === 422) {
@@ -247,6 +253,11 @@ async function confirmDelete() {
         deleteModalOpen.value = false;
         genreToDelete.value = null;
         toastStore.success(`"${target.name}" was deleted.`, 'Genre deleted');
+        const nextPage =
+            adminStore.genres.length === 0 && currentPage.value > 1
+                ? currentPage.value - 1
+                : currentPage.value;
+        await loadGenres(nextPage);
     } catch (error) {
         const status = error?.response?.status;
         deleteModalOpen.value = false;
@@ -696,6 +707,12 @@ onMounted(() => {
                 </article>
             </div>
         </div>
+
+        <Pagination
+            class="mt-6"
+            :meta="adminStore.genresMeta"
+            @page-change="loadGenres"
+        />
 
         <ConfirmModal
             :open="deleteModalOpen"
