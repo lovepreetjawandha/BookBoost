@@ -39,6 +39,7 @@ test('Modals allow internal vertical scrolling on short screens', () => {
     for (const modalPath of [
         'resources/js/components/ConfirmModal.vue',
         'resources/js/components/ReplyModal.vue',
+        'resources/js/views/admin/AdminCampaignsView.vue',
     ]) {
         const source = readVue(modalPath);
         assert.match(source, /max-h-\[90vh\]/, `${modalPath} must cap height at 90vh`);
@@ -54,6 +55,7 @@ test('Data table views use mobile/tablet card layout below lg and overflow-x-aut
         'resources/js/views/admin/AdminGenresView.vue',
         'resources/js/views/admin/AdminOrdersView.vue',
         'resources/js/views/admin/AdminSubscribersView.vue',
+        'resources/js/views/admin/AdminCampaignsView.vue',
     ];
 
     for (const viewPath of tableViews) {
@@ -63,4 +65,13 @@ test('Data table views use mobile/tablet card layout below lg and overflow-x-aut
         assert.match(source, /\boverflow-x-auto\b/, `${viewPath} table should wrap in overflow-x-auto`);
         assert.doesNotMatch(source, /\bmd:block\b|\bmd:hidden\b/, `${viewPath} should not switch to table at md:`);
     }
+});
+
+test('Campaign BI flow chart and Chart.js cards prevent mobile horizontal overflow', () => {
+    const flowChart = readVue('resources/js/components/CampaignDeliveryFlowChart.vue');
+    const campaignsView = readVue('resources/js/views/admin/AdminCampaignsView.vue');
+
+    assert.match(flowChart, /\boverflow-x-auto\b/);
+    assert.match(campaignsView, /\bmin-w-0\b/);
+    assert.match(campaignsView, /\bpx-4 text-center\b/);
 });

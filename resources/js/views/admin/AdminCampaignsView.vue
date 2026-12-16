@@ -860,7 +860,7 @@ onBeforeUnmount(() => {
         <!-- Chart.js Analytical Visualizations -->
         <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
             <!-- Line Chart: Engagement Trend -->
-            <div class="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-6">
+            <div class="min-w-0 rounded-lg border border-slate-200 bg-white p-5 lg:col-span-6">
                 <p class="text-xs font-semibold uppercase tracking-wider text-[#3B499B]">
                     Daily Trajectory
                 </p>
@@ -875,7 +875,7 @@ onBeforeUnmount(() => {
                     />
                     <div
                         v-else
-                        class="flex h-full items-center justify-center rounded-md border border-dashed border-slate-200 bg-[#F8FAFC] text-xs text-[#64748B]"
+                        class="flex h-full items-center justify-center rounded-md border border-dashed border-slate-200 bg-[#F8FAFC] px-4 text-center text-xs text-[#64748B]"
                     >
                         No campaign series data in the selected date window.
                     </div>
@@ -883,7 +883,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Bar Chart: Daily Delivery Outcomes -->
-            <div class="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-3">
+            <div class="min-w-0 rounded-lg border border-slate-200 bg-white p-5 lg:col-span-3">
                 <p class="text-xs font-semibold uppercase tracking-wider text-[#3B499B]">
                     Queue Health
                 </p>
@@ -898,7 +898,7 @@ onBeforeUnmount(() => {
                     />
                     <div
                         v-else
-                        class="flex h-full items-center justify-center rounded-md border border-dashed border-slate-200 bg-[#F8FAFC] text-xs text-[#64748B]"
+                        class="flex h-full items-center justify-center rounded-md border border-dashed border-slate-200 bg-[#F8FAFC] px-4 text-center text-xs text-[#64748B]"
                     >
                         No delivery bars in range.
                     </div>
@@ -906,7 +906,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Doughnut Chart: Engagement Share -->
-            <div class="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-3">
+            <div class="min-w-0 rounded-lg border border-slate-200 bg-white p-5 lg:col-span-3">
                 <p class="text-xs font-semibold uppercase tracking-wider text-[#3B499B]">
                     Audience Response
                 </p>
@@ -921,7 +921,7 @@ onBeforeUnmount(() => {
                     />
                     <div
                         v-else
-                        class="flex h-full items-center justify-center rounded-md border border-dashed border-slate-200 bg-[#F8FAFC] text-xs text-[#64748B]"
+                        class="flex h-full items-center justify-center rounded-md border border-dashed border-slate-200 bg-[#F8FAFC] px-4 text-center text-xs text-[#64748B]"
                     >
                         Awaiting sent deliveries.
                     </div>
