@@ -6,6 +6,10 @@ import FormField from '../../components/FormField.vue';
 import api from '../../services/api';
 import { isValidEmail, useValidation } from '../../composables/useValidation';
 import { useToastStore } from '../../stores/toast';
+import {
+    extractCampaignDeliveryToken,
+    markCampaignProceeded,
+} from '../../utils/campaignAnalytics';
 
 const toastStore = useToastStore();
 
@@ -90,6 +94,14 @@ async function handleSubmit() {
 
         submittedMessage.value = message;
         toastStore.success(message, 'Message sent');
+
+        if (typeof window !== 'undefined') {
+            const deliveryToken = extractCampaignDeliveryToken({}, window.sessionStorage);
+            if (deliveryToken) {
+                markCampaignProceeded(deliveryToken, window.sessionStorage, api);
+            }
+        }
+
         form.name = '';
         form.email = '';
         form.message = '';

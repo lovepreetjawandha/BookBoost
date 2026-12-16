@@ -4,7 +4,10 @@ import { RouterLink } from 'vue-router';
 import {
     AlertCircle,
     ArrowRight,
+    BarChart3,
+    Bell,
     BookOpen,
+    Check,
     Inbox,
     Mail,
     ReceiptText,
@@ -54,6 +57,9 @@ const totalSubscribersCount = computed(() =>
 
 const recentOrders = computed(() => adminStore.orders.slice(0, 5));
 const recentInquiries = computed(() => adminStore.inquiries.slice(0, 5));
+const unreadNotifications = computed(() =>
+    adminStore.notifications.filter((item) => !item.read_at).slice(0, 4),
+);
 
 async function loadOverview() {
     loading.value = true;
@@ -65,6 +71,7 @@ async function loadOverview() {
             adminStore.fetchOrders({ page: 1, per_page: 12 }),
             adminStore.fetchInquiries({ page: 1, per_page: 12 }),
             adminStore.fetchSubscribers({ page: 1, per_page: 5 }),
+            adminStore.fetchNotifications({ page: 1, per_page: 6 }),
         ]);
     } catch (error) {
         if (error?.response?.status !== 429) {
@@ -105,6 +112,19 @@ onMounted(() => {
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
+                <RouterLink
+                    :to="{ name: 'admin.campaigns' }"
+                    class="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-[#0F172A] transition hover:bg-slate-50"
+                >
+                    <BarChart3 class="h-4 w-4 text-[#3B499B]" :stroke-width="1.5" />
+                    <span>Campaigns &amp; BI</span>
+                    <span
+                        v-if="adminStore.notificationsUnreadCount > 0"
+                        class="inline-flex items-center rounded-full bg-[#3B499B] px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums"
+                    >
+                        {{ adminStore.notificationsUnreadCount }}
+                    </span>
+                </RouterLink>
                 <RouterLink
                     :to="{ name: 'admin.inquiries', query: { status: 'pending' } }"
                     class="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-[#0F172A] transition hover:bg-slate-50"
@@ -221,7 +241,25 @@ onMounted(() => {
             </div>
 
             <!-- Quick Navigation Desk Tiles -->
-            <div class="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div class="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <RouterLink
+                    :to="{ name: 'admin.campaigns' }"
+                    class="group flex items-start justify-between rounded-lg border border-slate-200 bg-white p-5 transition hover:border-slate-300"
+                >
+                    <div>
+                        <h2 class="font-serif text-lg font-medium text-[#0F172A] group-hover:text-[#3B499B]">
+                            Campaigns &amp; BI analytics
+                        </h2>
+                        <p class="mt-1 text-sm text-[#475569]">
+                            Inspect daily email funnel conversion, run test batches, and export CSV reports.
+                        </p>
+                    </div>
+                    <ArrowRight
+                        class="mt-1 h-4 w-4 shrink-0 text-[#64748B] transition group-hover:translate-x-0.5 group-hover:text-[#3B499B]"
+                        :stroke-width="1.5"
+                    />
+                </RouterLink>
+
                 <RouterLink
                     :to="{ name: 'admin.authors' }"
                     class="group flex items-start justify-between rounded-lg border border-slate-200 bg-white p-5 transition hover:border-slate-300"
@@ -311,6 +349,55 @@ onMounted(() => {
                         :stroke-width="1.5"
                     />
                 </RouterLink>
+            </div>
+
+            <!-- Unread Campaign Notifications Panel -->
+            <div
+                v-if="unreadNotifications.length > 0"
+                class="mt-8 rounded-lg border border-slate-200 bg-[#F8FAFC] p-5"
+            >
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <Bell class="h-4 w-4 text-[#3B499B]" :stroke-width="1.5" />
+                        <h2 class="font-serif text-lg font-medium text-[#0F172A]">
+                            Unread campaign alerts
+                        </h2>
+                        <span class="inline-flex items-center rounded-full border border-[#3B499B]/25 bg-[#3B499B]/10 px-2 py-0.5 text-xs font-semibold text-[#3B499B] tabular-nums">
+                            {{ adminStore.notificationsUnreadCount }}
+                        </span>
+                    </div>
+                    <RouterLink
+                        :to="{ name: 'admin.campaigns' }"
+                        class="text-sm font-medium text-[#3B499B] transition hover:text-[#2E3A7E]"
+                    >
+                        Open Campaigns BI
+                    </RouterLink>
+                </div>
+
+                <ul class="mt-3 divide-y divide-slate-200/80 rounded-md border border-slate-200 bg-white">
+                    <li
+                        v-for="item in unreadNotifications"
+                        :key="item.public_token"
+                        class="flex flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center"
+                    >
+                        <div class="min-w-0">
+                            <p class="truncate text-sm font-medium text-[#0F172A]">
+                                {{ item.title }}
+                            </p>
+                            <p class="mt-0.5 text-xs text-[#475569]">
+                                {{ item.message }}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            class="inline-flex shrink-0 items-center gap-1.5 self-start rounded-md border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50 sm:self-center"
+                            @click="adminStore.markNotificationRead(item.public_token)"
+                        >
+                            <Check class="h-3.5 w-3.5 text-[#059669]" :stroke-width="1.5" />
+                            <span>Mark read</span>
+                        </button>
+                    </li>
+                </ul>
             </div>
 
             <!-- Recent Orders & Recent Inquiries -->

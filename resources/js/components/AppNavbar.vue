@@ -32,6 +32,7 @@ const navLinks = computed(() => {
     if (authStore.isAdmin) {
         return [
             { label: 'Overview', to: { name: 'admin.dashboard' } },
+            { label: 'Campaigns', to: { name: 'admin.campaigns' } },
             { label: 'Authors', to: { name: 'admin.authors' } },
             { label: 'Genres', to: { name: 'admin.genres' } },
             { label: 'Orders', to: { name: 'admin.orders' } },
@@ -60,11 +61,11 @@ async function handleLogout() {
 
 <template>
     <header class="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-            <div class="flex items-center gap-8">
+        <div class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center gap-5">
                 <RouterLink
                     :to="{ name: 'home' }"
-                    class="inline-flex items-center gap-2.5 text-[#0F172A] transition hover:text-[#3B499B]"
+                    class="inline-flex shrink-0 items-center gap-2 text-[#0F172A] transition hover:text-[#3B499B]"
                 >
                     <BookOpen class="h-5 w-5 text-[#3B499B]" :stroke-width="1.5" />
                     <span class="font-serif text-xl font-semibold tracking-tight">BookBoost</span>
@@ -75,7 +76,7 @@ async function handleLogout() {
                         v-for="item in navLinks"
                         :key="item.to.name"
                         :to="item.to"
-                        class="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+                        class="whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
                         active-class="bg-slate-100 text-[#0F172A]"
                     >
                         {{ item.label }}

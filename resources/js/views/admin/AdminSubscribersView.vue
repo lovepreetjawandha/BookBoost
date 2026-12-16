@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Mail } from 'lucide-vue-next';
 import Pagination from '../../components/Pagination.vue';
+import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { useAdminStore } from '../../stores/admin';
 import { formatDisplayDate } from '../../utils/formatters';
@@ -142,6 +143,9 @@ onMounted(() => {
                             <th scope="col" class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-[#64748B]">
                                 Email Address
                             </th>
+                            <th scope="col" class="px-4 py-3 text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                                Status
+                            </th>
                             <th scope="col" class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-[#64748B]">
                                 Subscriber ID
                             </th>
@@ -158,6 +162,9 @@ onMounted(() => {
                         >
                             <td class="px-5 py-4 align-middle text-sm font-medium text-[#0F172A]">
                                 {{ subscriber.email }}
+                            </td>
+                            <td class="px-4 py-4 align-middle">
+                                <StatusBadge :status="subscriber.status || 'subscribed'" />
                             </td>
                             <td class="px-4 py-4 text-right align-middle text-xs text-[#64748B] tabular-nums">
                                 #{{ subscriber.id }}
@@ -182,13 +189,12 @@ onMounted(() => {
                         <p class="min-w-0 truncate text-sm font-medium text-[#0F172A]">
                             {{ subscriber.email }}
                         </p>
-                        <span class="shrink-0 text-xs text-[#64748B] tabular-nums">
-                            #{{ subscriber.id }}
-                        </span>
+                        <StatusBadge :status="subscriber.status || 'subscribed'" />
                     </div>
-                    <p class="mt-2 border-t border-slate-100 pt-2 text-xs text-[#475569] tabular-nums">
-                        Subscribed {{ formatDisplayDate(subscriber.subscribed_at || subscriber.created_at) }}
-                    </p>
+                    <div class="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-[#475569] tabular-nums">
+                        <span>Subscribed {{ formatDisplayDate(subscriber.subscribed_at || subscriber.created_at) }}</span>
+                        <span class="text-[#64748B]">#{{ subscriber.id }}</span>
+                    </div>
                 </article>
             </div>
 

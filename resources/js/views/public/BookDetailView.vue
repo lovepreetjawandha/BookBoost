@@ -3,8 +3,13 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { ArrowLeft, BookOpen, Calendar, ChevronRight, Mail, User } from 'lucide-vue-next';
 import StatusBadge from '../../components/StatusBadge.vue';
+import api from '../../services/api';
 import { useAuthStore } from '../../stores/auth';
 import { useBooksStore } from '../../stores/books';
+import {
+    extractCampaignDeliveryToken,
+    markCampaignProceeded,
+} from '../../utils/campaignAnalytics';
 import { resolveBookCoverUrl } from '../../utils/coverUrl';
 
 const route = useRoute();
@@ -55,6 +60,13 @@ async function loadBook(publicToken) {
             return;
         }
         document.title = `${loaded.title} — BookBoost`;
+
+        if (typeof window !== 'undefined') {
+            const deliveryToken = extractCampaignDeliveryToken(route.query, window.sessionStorage);
+            if (deliveryToken) {
+                markCampaignProceeded(deliveryToken, window.sessionStorage, api);
+            }
+        }
     } catch (error) {
         if (error?.response?.status === 404) {
             notFound.value = true;

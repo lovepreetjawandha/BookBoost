@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
+import { extractCampaignDeliveryToken } from '../utils/campaignAnalytics';
 
 const routes = [
     {
@@ -25,6 +26,12 @@ const routes = [
         name: 'contact',
         component: () => import('../views/public/ContactView.vue'),
         meta: { title: 'Contact' },
+    },
+    {
+        path: '/unsubscribe/:token',
+        name: 'unsubscribe',
+        component: () => import('../views/public/UnsubscribeView.vue'),
+        meta: { title: 'Unsubscribe' },
     },
     {
         path: '/login',
@@ -111,6 +118,12 @@ const routes = [
         meta: { requiresAuth: true, role: 'admin', title: 'Genres' },
     },
     {
+        path: '/admin/campaigns',
+        name: 'admin.campaigns',
+        component: () => import('../views/admin/AdminCampaignsView.vue'),
+        meta: { requiresAuth: true, role: 'admin', title: 'Campaign Analytics' },
+    },
+    {
         path: '/:pathMatch(.*)*',
         name: 'not-found',
         component: () => import('../views/public/NotFoundView.vue'),
@@ -154,6 +167,10 @@ router.beforeEach(async (to) => {
 router.afterEach((to) => {
     const pageTitle = to.meta?.title;
     document.title = pageTitle ? `${pageTitle} — BookBoost` : 'BookBoost';
+
+    if (typeof window !== 'undefined') {
+        extractCampaignDeliveryToken(to.query, window.sessionStorage);
+    }
 });
 
 export default router;

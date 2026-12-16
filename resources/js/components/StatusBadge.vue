@@ -17,11 +17,21 @@ const VARIANT_CLASSES = {
     published: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     replied: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     featured: 'border-emerald-200 bg-emerald-50 text-[#059669]',
+    subscribed: 'border-emerald-200 bg-emerald-50 text-[#059669]',
+    completed: 'border-emerald-200 bg-emerald-50 text-[#059669]',
+    sent: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     scheduled: 'border-[#3B499B]/25 bg-[#3B499B]/10 text-[#3B499B]',
+    daily: 'border-[#3B499B]/25 bg-[#3B499B]/10 text-[#3B499B]',
     active: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     pending: 'border-amber-200 bg-amber-50 text-amber-800',
+    dispatching: 'border-amber-200 bg-amber-50 text-amber-800',
+    processing: 'border-amber-200 bg-amber-50 text-amber-800',
+    completed_with_failures: 'border-amber-200 bg-amber-50 text-amber-800',
     draft: 'border-slate-200 bg-slate-100 text-slate-700',
+    test: 'border-slate-200 bg-slate-100 text-slate-700',
+    unsubscribed: 'border-slate-200 bg-slate-100 text-slate-700',
     failed: 'border-rose-200 bg-rose-50 text-rose-700',
+    bounced: 'border-rose-200 bg-rose-50 text-rose-700',
     cancelled: 'border-rose-200 bg-rose-50 text-rose-700',
     expired: 'border-slate-200 bg-slate-100 text-slate-600',
     author: 'border-[#3B499B]/20 bg-[#3B499B]/5 text-[#3B499B]',
@@ -45,7 +55,8 @@ const displayText = computed(() => {
         return '';
     }
 
-    return normalized.value.charAt(0).toUpperCase() + normalized.value.slice(1);
+    const spaced = normalized.value.replace(/_/g, ' ');
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 });
 </script>
 
