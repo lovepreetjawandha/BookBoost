@@ -266,3 +266,62 @@ test('AuthorPromoteView wires book-first flow, VueDatePicker v14 props, eligibil
     assert.match(source, /\.bookboost-datepicker--error\s+\.dp--theme-light/);
 });
 
+test('AuthorPromoteView clears stale selection and disables cards/datepicker on eligibilityError and refreshes on 422', async () => {
+    const source = await fs.readFile(
+        path.join(ROOT_DIR, 'resources/js/views/author/AuthorPromoteView.vue'),
+        'utf8',
+    );
+
+    const fetchEligibilityMatch = source.match(
+        /async function fetchBookEligibility\([\s\S]*?\n\}/,
+    );
+    assert.ok(fetchEligibilityMatch, 'fetchBookEligibility function should exist');
+    const fetchEligibilityBody = fetchEligibilityMatch[0];
+    const catchBlockMatch = fetchEligibilityBody.match(/\} catch \(error\) \{[\s\S]*?\n    \}/);
+    assert.ok(catchBlockMatch, 'fetchBookEligibility catch block should exist');
+    const catchBlock = catchBlockMatch[0];
+
+    assert.match(fetchEligibilityBody, /promotionsStore\.eligibility\s*=\s*null;/);
+    assert.match(catchBlock, /promotionsStore\.eligibility\s*=\s*null;/);
+    assert.match(catchBlock, /selectedPlanId\.value\s*=\s*null;/);
+    assert.match(catchBlock, /promotionDate\.value\s*=\s*'';/);
+    assert.match(catchBlock, /planSwitchNotice\.value\s*=\s*'';/);
+
+    const handleBookChangeMatch = source.match(/function handleBookChange\(\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(handleBookChangeMatch, 'handleBookChange function should exist');
+    assert.match(handleBookChangeMatch[0], /promotionsStore\.eligibility\s*=\s*null;/);
+
+    const handleSelectPlanMatch = source.match(/function handleSelectPlan\(plan\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(handleSelectPlanMatch, 'handleSelectPlan function should exist');
+    assert.match(handleSelectPlanMatch[0], /eligibilityError\.value/);
+    assert.match(handleSelectPlanMatch[0], /!plan\.eligible/);
+
+    // Plan cards and VueDatePicker must be disabled while eligibilityError is truthy or plan is ineligible
+    assert.match(
+        source,
+        /:disabled="Boolean\(eligibilityError\)\s*\|\|\s*!plan\.eligible\s*\|\|\s*promotionsStore\.eligibilityLoading"/,
+    );
+    assert.match(
+        source,
+        /:disabled="Boolean\(eligibilityError\)\s*\|\|\s*!selectedBook\s*\|\|\s*!selectedPlan\s*\|\|\s*!selectedPlan\.eligible\s*\|\|\s*promotionsStore\.eligibilityLoading"/,
+    );
+
+    // Blocked windows list uses composite key and clamps start_date to serverToday
+    assert.match(
+        source,
+        /:key="`\$\{windowItem\.source_promotion_date\}-\$\{windowItem\.start_date\}-\$\{index\}`"/,
+    );
+    assert.match(
+        source,
+        /windowItem\.start_date\s*<\s*serverToday\s*\?\s*serverToday\s*:\s*windowItem\.start_date/,
+    );
+
+    // 422 checkout error silently refreshes eligibility without clearing validation errors
+    const proceedMatch = source.match(/async function handleProceedToCheckout\(\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(proceedMatch, 'handleProceedToCheckout function should exist');
+    assert.match(
+        proceedMatch[0],
+        /error\?\.response\?\.status\s*===\s*422[\s\S]*?try\s*\{[\s\S]*?await\s+promotionsStore\.fetchEligibility\(selectedBookToken\.value\)[\s\S]*?\}\s*catch/,
+    );
+});
+

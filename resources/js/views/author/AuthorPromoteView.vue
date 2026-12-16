@@ -288,11 +288,14 @@ async function fetchBookEligibility(bookToken, { isInitial = false } = {}) {
         eligibilityError.value = '';
         selectedPlanId.value = null;
         promotionDate.value = '';
+        planSwitchNotice.value = '';
+        dateSwitchNotice.value = '';
         return;
     }
 
     const requestId = ++eligibilityRequestCounter;
     eligibilityError.value = '';
+    promotionsStore.eligibility = null;
 
     try {
         const data = await promotionsStore.fetchEligibility(bookToken);
@@ -305,6 +308,12 @@ async function fetchBookEligibility(bookToken, { isInitial = false } = {}) {
         if (requestId !== eligibilityRequestCounter || bookToken !== selectedBookToken.value) {
             return;
         }
+
+        promotionsStore.eligibility = null;
+        selectedPlanId.value = null;
+        promotionDate.value = '';
+        planSwitchNotice.value = '';
+        dateSwitchNotice.value = '';
 
         if (error?.response?.status === 429) {
             eligibilityError.value =
@@ -355,11 +364,12 @@ function handleBookChange() {
     clearError('promotion_date');
     planSwitchNotice.value = '';
     dateSwitchNotice.value = '';
+    promotionsStore.eligibility = null;
     fetchBookEligibility(selectedBookToken.value, { isInitial: false });
 }
 
 function handleSelectPlan(plan) {
-    if (plan.eligible === false || promotionsStore.eligibilityLoading) {
+    if (Boolean(eligibilityError.value) || !plan.eligible || promotionsStore.eligibilityLoading) {
         return;
     }
 
@@ -497,6 +507,13 @@ async function handleProceedToCheckout() {
         await mountStripeElements();
     } catch (error) {
         setErrorsFromResponse(error, 'Unable to start checkout. Please check your selection.');
+        if (error?.response?.status === 422 && selectedBookToken.value) {
+            try {
+                await promotionsStore.fetchEligibility(selectedBookToken.value);
+            } catch {
+                // Keep checkout 422 field errors visible if the background refresh fails.
+            }
+        }
     }
 }
 
@@ -919,10 +936,10 @@ onBeforeUnmount(() => {
                             v-for="plan in displayPlans"
                             :key="plan.id"
                             type="button"
-                            :disabled="plan.eligible === false || promotionsStore.eligibilityLoading"
+                            :disabled="Boolean(eligibilityError) || !plan.eligible || promotionsStore.eligibilityLoading"
                             class="flex flex-col rounded-lg border p-5 text-left transition"
                             :class="
-                                plan.eligible === false
+                                Boolean(eligibilityError) || !plan.eligible
                                     ? 'cursor-not-allowed border-slate-200 bg-slate-50/70 opacity-75'
                                     : Number(selectedPlanId) === plan.id
                                         ? 'border-[#3B499B] bg-[#F8FAFC] ring-1 ring-[#3B499B]'
@@ -961,14 +978,14 @@ onBeforeUnmount(() => {
                                     <span
                                         class="flex h-5 w-5 items-center justify-center rounded-full border transition"
                                         :class="
-                                            plan.eligible === false
+                                            Boolean(eligibilityError) || !plan.eligible
                                                 ? 'border-slate-200 bg-slate-100'
                                                 : Number(selectedPlanId) === plan.id
                                                     ? 'border-[#3B499B] bg-[#3B499B] text-white'
                                                     : 'border-slate-300 bg-white'
                                         "
                                     >
-                                        <Check v-if="plan.eligible !== false && Number(selectedPlanId) === plan.id" class="h-3 w-3" :stroke-width="2" />
+                                        <Check v-if="!eligibilityError && plan.eligible && Number(selectedPlanId) === plan.id" class="h-3 w-3" :stroke-width="2" />
                                     </span>
                                 </div>
                             </div>
@@ -1038,9 +1055,12 @@ onBeforeUnmount(() => {
                                     30-day spacing applies to existing paid promotions for "{{ selectedBook?.title }}"
                                 </p>
                                 <ul class="mt-1 space-y-0.5 text-amber-800 tabular-nums">
-                                    <li v-for="(windowItem, index) in blockedWindows" :key="index">
+                                    <li
+                                        v-for="(windowItem, index) in blockedWindows"
+                                        :key="`${windowItem.source_promotion_date}-${windowItem.start_date}-${index}`"
+                                    >
                                         {{ windowItem.plan_name }} on {{ formatDisplayDate(windowItem.source_promotion_date) }}
-                                        (blocked {{ formatDisplayDate(windowItem.start_date) }} – {{ formatDisplayDate(windowItem.end_date) }})
+                                        (blocked {{ formatDisplayDate(windowItem.start_date < serverToday ? serverToday : windowItem.start_date) }} – {{ formatDisplayDate(windowItem.end_date) }})
                                     </li>
                                 </ul>
                             </div>
@@ -1073,7 +1093,7 @@ onBeforeUnmount(() => {
                                     :start-date="pickerStartDate"
                                     :filters="{ weekDays: disabledPickerWeekdays }"
                                     :disabled-dates="isPickerDateDisabled"
-                                    :disabled="!selectedBook || !selectedPlan || selectedPlan.eligible === false || promotionsStore.eligibilityLoading"
+                                    :disabled="Boolean(eligibilityError) || !selectedBook || !selectedPlan || !selectedPlan.eligible || promotionsStore.eligibilityLoading"
                                     :input-attrs="{ id: fieldId, clearable: false }"
                                     placeholder="Select an eligible start date"
                                     @update:model-value="handleDatePicked"
