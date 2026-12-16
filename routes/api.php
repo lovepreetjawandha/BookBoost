@@ -7,18 +7,26 @@ use App\Http\Controllers\Api\AuthorBookController;
 use App\Http\Controllers\Api\AuthorPromotionController;
 use App\Http\Controllers\Api\CoverController;
 use App\Http\Controllers\Api\PublicBookController;
+use App\Http\Controllers\Api\PublicCampaignTrackingController;
 use App\Http\Controllers\Api\PublicContactController;
 use App\Http\Controllers\Api\PublicNewsletterController;
+use App\Http\Controllers\Api\PublicUnsubscribeController;
 use App\Http\Controllers\Api\StripeWebhookController;
+use App\Http\Controllers\Api\Webhooks\BrevoWebhookController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('public')->group(function (): void {
     Route::get('/books', [PublicBookController::class, 'index']);
     Route::get('/books/{book}', [PublicBookController::class, 'show']);
     Route::get('/covers/{book}', CoverController::class);
+    Route::get('/campaigns/track/open/{deliveryToken}', [PublicCampaignTrackingController::class, 'open']);
+    Route::get('/campaigns/track/click/{deliveryToken}', [PublicCampaignTrackingController::class, 'click']);
+    Route::get('/newsletter/unsubscribe/{token}', [PublicUnsubscribeController::class, 'show']);
 
     Route::middleware('throttle:public-forms')->group(function (): void {
         Route::post('/newsletter', PublicNewsletterController::class);
+        Route::post('/newsletter/unsubscribe/{token}', [PublicUnsubscribeController::class, 'store']);
+        Route::post('/campaigns/track/proceed', [PublicCampaignTrackingController::class, 'proceed']);
         Route::post('/contact', PublicContactController::class);
     });
 });
@@ -67,3 +75,4 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
 });
 
 Route::post('/webhooks/stripe', StripeWebhookController::class);
+Route::post('/webhooks/brevo', BrevoWebhookController::class);
