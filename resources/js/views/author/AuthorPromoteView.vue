@@ -22,6 +22,7 @@ import { useValidation } from '../../composables/useValidation';
 import api, { extractApiError } from '../../services/api';
 import { useBooksStore } from '../../stores/books';
 import { usePromotionsStore } from '../../stores/promotions';
+import { useThemeStore } from '../../stores/theme';
 import { useToastStore } from '../../stores/toast';
 import { authorBookEditRoute } from '../../utils/bookRoutes';
 import { resolveBookCoverUrl } from '../../utils/coverUrl';
@@ -44,6 +45,7 @@ const route = useRoute();
 const router = useRouter();
 const booksStore = useBooksStore();
 const promotionsStore = usePromotionsStore();
+const themeStore = useThemeStore();
 const toastStore = useToastStore();
 
 const {
@@ -1135,6 +1137,7 @@ onBeforeUnmount(() => {
                                     :auto-apply="true"
                                     :min-date="minPickerDate"
                                     :start-date="pickerStartDate"
+                                    :dark="themeStore.isDark"
                                     :filters="{ weekDays: disabledPickerWeekdays }"
                                     :disabled-dates="isPickerDateDisabled"
                                     :disabled="Boolean(eligibilityError) || Boolean(bookPromotionBlock?.blocked) || !selectedBook || !selectedPlan || !selectedPlan.eligible || promotionsStore.eligibilityLoading"
@@ -1416,7 +1419,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-.bookboost-datepicker,
 .bookboost-datepicker .dp--theme-light {
     --dp-font-family: var(--font-sans);
     --dp-border-radius: 6px;
@@ -1443,19 +1445,52 @@ onBeforeUnmount(() => {
     --dp-danger-color: #FB7185;
 }
 
+.bookboost-datepicker .dp--theme-dark {
+    --dp-font-family: var(--font-sans);
+    --dp-border-radius: 6px;
+    --dp-cell-border-radius: 6px;
+    --dp-font-size: 0.875rem;
+    --dp-preview-font-size: 0.75rem;
+    --dp-input-padding: 8px 14px 8px 36px;
+    --dp-input-icon-padding: 36px;
+    --dp-background-color: #0F172A;
+    --dp-text-color: #F1F5F9;
+    --dp-primary-color: #6366F1;
+    --dp-primary-disabled-color: #4338CA;
+    --dp-primary-text-color: #FFFFFF;
+    --dp-border-color: #334155;
+    --dp-menu-border-color: #334155;
+    --dp-border-color-hover: #475569;
+    --dp-border-color-focus: #818CF8;
+    --dp-hover-color: #1E293B;
+    --dp-hover-text-color: #F8FAFC;
+    --dp-hover-icon-color: #F8FAFC;
+    --dp-disabled-color: #111827;
+    --dp-disabled-color-text: #475569;
+    --dp-secondary-color: #64748B;
+    --dp-icon-color: #94A3B8;
+    --dp-danger-color: #FB7185;
+}
+
 .bookboost-datepicker--error,
-.bookboost-datepicker--error .dp--theme-light {
+.bookboost-datepicker--error .dp--theme-light,
+.bookboost-datepicker--error .dp--theme-dark {
     --dp-border-color: #FB7185;
     --dp-border-color-hover: #F43F5E;
     --dp-border-color-focus: #F43F5E;
 }
 
 .bookboost-datepicker .dp--menu {
-    box-shadow: 0 10px 25px -5px rgb(15 23 42 / 0.08), 0 4px 10px -6px rgb(15 23 42 / 0.05);
+    box-shadow: 0 10px 25px -5px rgb(15 23 42 / 0.14), 0 4px 10px -6px rgb(15 23 42 / 0.08);
 }
 
-.bookboost-datepicker .dp--cell-disabled {
+.bookboost-datepicker .dp--theme-light .dp--cell-disabled {
     color: #CBD5E1;
     background-color: #F8FAFC;
+}
+
+.bookboost-datepicker .dp--theme-dark .dp--cell-disabled {
+    color: #475569;
+    background-color: rgba(15, 23, 42, 0.55);
 }
 </style>

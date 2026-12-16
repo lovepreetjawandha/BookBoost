@@ -16,7 +16,7 @@
 
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
-    <body class="bg-[#FFFFFF] text-[#0F172A] antialiased selection:bg-[#3B499B]/15 selection:text-[#0F172A]">
+    <body class="antialiased selection:bg-[#3B499B]/15 selection:text-[#0F172A] dark:selection:bg-[#818CF8]/25 dark:selection:text-slate-100">
         <div id="app"></div>
     </body>
 </html>

@@ -4,6 +4,7 @@ import App from './App.vue';
 import router from './router';
 import { registerRateLimitHandler, registerUnauthorizedHandler } from './services/api';
 import { useAuthStore } from './stores/auth';
+import { useThemeStore } from './stores/theme';
 import { useToastStore } from './stores/toast';
 import '../css/app.css';
 
@@ -11,6 +12,7 @@ const app = createApp(App);
 const pinia = createPinia();
 
 app.use(pinia);
+useThemeStore(pinia).initTheme();
 app.use(router);
 
 registerUnauthorizedHandler(() => {

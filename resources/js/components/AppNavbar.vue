@@ -1,12 +1,14 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { BookOpen, LogOut, Menu, X } from 'lucide-vue-next';
+import { BookOpen, LogOut, Menu, Moon, Sun, X } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
+import { useThemeStore } from '../stores/theme';
 import { useToastStore } from '../stores/toast';
 import StatusBadge from './StatusBadge.vue';
 
 const authStore = useAuthStore();
+const themeStore = useThemeStore();
 const toastStore = useToastStore();
 const route = useRoute();
 const router = useRouter();
@@ -85,6 +87,20 @@ async function handleLogout() {
             </div>
 
             <div class="hidden items-center gap-3 lg:flex">
+                <button
+                    type="button"
+                    data-testid="theme-toggle-desktop"
+                    :aria-pressed="themeStore.isDark"
+                    :aria-label="themeStore.isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+                    :title="themeStore.isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+                    class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-[#475569] transition hover:bg-slate-50 hover:text-[#0F172A]"
+                    @click="themeStore.toggleTheme()"
+                >
+                    <Sun v-if="themeStore.isDark" class="h-4 w-4 text-amber-400" :stroke-width="1.5" />
+                    <Moon v-else class="h-4 w-4" :stroke-width="1.5" />
+                    <span class="hidden xl:inline">{{ themeStore.isDark ? 'Day' : 'Dark' }}</span>
+                </button>
+
                 <template v-if="authStore.isAuthenticated">
                     <div class="flex items-center gap-2 border-r border-slate-200 pr-3">
                         <span class="max-w-[160px] truncate text-sm font-medium text-[#0F172A]">
@@ -117,16 +133,32 @@ async function handleLogout() {
                 </template>
             </div>
 
-            <button
-                type="button"
-                class="inline-flex items-center justify-center rounded-md border border-slate-200 p-2 text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A] lg:hidden"
-                :aria-expanded="mobileMenuOpen"
-                aria-label="Toggle navigation menu"
-                @click="mobileMenuOpen = !mobileMenuOpen"
-            >
-                <X v-if="mobileMenuOpen" class="h-5 w-5" :stroke-width="1.5" />
-                <Menu v-else class="h-5 w-5" :stroke-width="1.5" />
-            </button>
+            <div class="flex items-center gap-2 lg:hidden">
+                <button
+                    type="button"
+                    data-testid="theme-toggle-mobile"
+                    :aria-pressed="themeStore.isDark"
+                    :aria-label="themeStore.isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+                    :title="themeStore.isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+                    class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+                    @click="themeStore.toggleTheme()"
+                >
+                    <Sun v-if="themeStore.isDark" class="h-4 w-4 text-amber-400" :stroke-width="1.5" />
+                    <Moon v-else class="h-4 w-4" :stroke-width="1.5" />
+                    <span class="hidden sm:inline">{{ themeStore.isDark ? 'Day' : 'Dark' }}</span>
+                </button>
+
+                <button
+                    type="button"
+                    class="inline-flex items-center justify-center rounded-md border border-slate-200 p-2 text-[#475569] transition hover:bg-slate-100 hover:text-[#0F172A]"
+                    :aria-expanded="mobileMenuOpen"
+                    aria-label="Toggle navigation menu"
+                    @click="mobileMenuOpen = !mobileMenuOpen"
+                >
+                    <X v-if="mobileMenuOpen" class="h-5 w-5" :stroke-width="1.5" />
+                    <Menu v-else class="h-5 w-5" :stroke-width="1.5" />
+                </button>
+            </div>
         </div>
 
         <div

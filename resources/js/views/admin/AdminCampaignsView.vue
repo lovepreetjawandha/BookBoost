@@ -33,6 +33,7 @@ import Pagination from '../../components/Pagination.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import { extractApiError } from '../../services/api';
 import { useAdminStore } from '../../stores/admin';
+import { useThemeStore } from '../../stores/theme';
 import { useToastStore } from '../../stores/toast';
 import {
     buildCampaignAnalyticsParams,
@@ -57,6 +58,7 @@ ChartJS.register(
 );
 
 const adminStore = useAdminStore();
+const themeStore = useThemeStore();
 const toastStore = useToastStore();
 
 const initialDates = resolvePresetDates('30d', getLocalTodayDateString());
@@ -145,48 +147,71 @@ const trendChartData = computed(() => buildEngagementTrendChartData(dailySeries.
 const dailyOutcomeChartData = computed(() => buildDailyOutcomeChartData(dailySeries.value));
 const engagementShareChartData = computed(() => buildEngagementShareChartData(kpis.value));
 
-const lineChartOptions = {
+const chartPalette = computed(() =>
+    themeStore.isDark
+        ? {
+              legend: '#CBD5E1',
+              tick: '#94A3B8',
+              grid: 'rgba(148, 163, 184, 0.16)',
+          }
+        : {
+              legend: '#475569',
+              tick: '#64748B',
+              grid: '#F1F5F9',
+          },
+);
+
+const lineChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
         legend: {
             position: 'bottom',
-            labels: { boxWidth: 12, usePointStyle: true, color: '#475569' },
+            labels: { boxWidth: 12, usePointStyle: true, color: chartPalette.value.legend },
         },
     },
     scales: {
-        x: { grid: { display: false }, ticks: { color: '#64748B', maxRotation: 0 } },
-        y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#64748B', precision: 0 } },
+        x: { grid: { display: false }, ticks: { color: chartPalette.value.tick, maxRotation: 0 } },
+        y: {
+            beginAtZero: true,
+            grid: { color: chartPalette.value.grid },
+            ticks: { color: chartPalette.value.tick, precision: 0 },
+        },
     },
-};
+}));
 
-const barChartOptions = {
+const barChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
         legend: {
             position: 'bottom',
-            labels: { boxWidth: 12, usePointStyle: true, color: '#475569' },
+            labels: { boxWidth: 12, usePointStyle: true, color: chartPalette.value.legend },
         },
     },
     scales: {
-        x: { stacked: true, grid: { display: false }, ticks: { color: '#64748B', maxRotation: 0 } },
-        y: { stacked: true, beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { color: '#64748B', precision: 0 } },
+        x: { stacked: true, grid: { display: false }, ticks: { color: chartPalette.value.tick, maxRotation: 0 } },
+        y: {
+            stacked: true,
+            beginAtZero: true,
+            grid: { color: chartPalette.value.grid },
+            ticks: { color: chartPalette.value.tick, precision: 0 },
+        },
     },
-};
+}));
 
-const doughnutChartOptions = {
+const doughnutChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
     cutout: '64%',
     plugins: {
         legend: {
             position: 'bottom',
-            labels: { boxWidth: 12, usePointStyle: true, color: '#475569' },
+            labels: { boxWidth: 12, usePointStyle: true, color: chartPalette.value.legend },
         },
     },
-};
+}));
 
 function formatCount(value) {
     return Number(value ?? 0).toLocaleString();
@@ -867,7 +892,7 @@ onBeforeUnmount(() => {
                 <h2 class="mt-0.5 font-serif text-lg font-medium text-[#0F172A]">
                     Campaign engagement trend
                 </h2>
-                <div class="mt-4 h-64">
+                <div class="relative mt-4 h-64 w-full min-w-0 overflow-hidden">
                     <Line
                         v-if="trendChartData.labels.length > 0"
                         :data="trendChartData"
@@ -890,7 +915,7 @@ onBeforeUnmount(() => {
                 <h2 class="mt-0.5 font-serif text-lg font-medium text-[#0F172A]">
                     Daily delivery outcomes
                 </h2>
-                <div class="mt-4 h-64">
+                <div class="relative mt-4 h-64 w-full min-w-0 overflow-hidden">
                     <Bar
                         v-if="dailyOutcomeChartData.labels.length > 0"
                         :data="dailyOutcomeChartData"
@@ -913,7 +938,7 @@ onBeforeUnmount(() => {
                 <h2 class="mt-0.5 font-serif text-lg font-medium text-[#0F172A]">
                     Engagement share
                 </h2>
-                <div class="mt-4 h-64">
+                <div class="relative mt-4 h-64 w-full min-w-0 overflow-hidden">
                     <Doughnut
                         v-if="(kpis.opened_count || 0) + (kpis.ignored_count || 0) + (kpis.unsubscribed_count || 0) > 0"
                         :data="engagementShareChartData"
