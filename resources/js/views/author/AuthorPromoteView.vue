@@ -1352,7 +1352,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-.bookboost-datepicker {
+.bookboost-datepicker,
+.bookboost-datepicker .dp--theme-light {
     --dp-font-family: var(--font-sans);
     --dp-border-radius: 6px;
     --dp-cell-border-radius: 6px;
@@ -1378,7 +1379,8 @@ onBeforeUnmount(() => {
     --dp-danger-color: #FB7185;
 }
 
-.bookboost-datepicker--error {
+.bookboost-datepicker--error,
+.bookboost-datepicker--error .dp--theme-light {
     --dp-border-color: #FB7185;
     --dp-border-color-hover: #F43F5E;
     --dp-border-color-focus: #F43F5E;

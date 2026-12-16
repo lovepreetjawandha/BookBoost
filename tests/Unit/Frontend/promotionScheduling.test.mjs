@@ -262,5 +262,7 @@ test('AuthorPromoteView wires book-first flow, VueDatePicker v14 props, eligibil
     assert.match(source, /model-type="yyyy-MM-dd"/);
     assert.match(source, /promotionsStore\.fetchEligibility/);
     assert.match(source, /promotionsStore\.cancelOrder/);
+    assert.match(source, /\.bookboost-datepicker\s+\.dp--theme-light/);
+    assert.match(source, /\.bookboost-datepicker--error\s+\.dp--theme-light/);
 });
 
