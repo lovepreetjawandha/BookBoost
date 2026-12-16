@@ -296,14 +296,14 @@ test('AuthorPromoteView clears stale selection and disables cards/datepicker on 
     assert.match(handleSelectPlanMatch[0], /eligibilityError\.value/);
     assert.match(handleSelectPlanMatch[0], /!plan\.eligible/);
 
-    // Plan cards and VueDatePicker must be disabled while eligibilityError is truthy or plan is ineligible
+    // Plan cards and VueDatePicker must be disabled while eligibilityError/bookPromotionBlock is truthy or plan is ineligible
     assert.match(
         source,
-        /:disabled="Boolean\(eligibilityError\)\s*\|\|\s*!plan\.eligible\s*\|\|\s*promotionsStore\.eligibilityLoading"/,
+        /:disabled="Boolean\(eligibilityError\)\s*\|\|\s*Boolean\(bookPromotionBlock\?\.blocked\)\s*\|\|\s*!plan\.eligible\s*\|\|\s*promotionsStore\.eligibilityLoading"/,
     );
     assert.match(
         source,
-        /:disabled="Boolean\(eligibilityError\)\s*\|\|\s*!selectedBook\s*\|\|\s*!selectedPlan\s*\|\|\s*!selectedPlan\.eligible\s*\|\|\s*promotionsStore\.eligibilityLoading"/,
+        /:disabled="Boolean\(eligibilityError\)\s*\|\|\s*Boolean\(bookPromotionBlock\?\.blocked\)\s*\|\|\s*!selectedBook\s*\|\|\s*!selectedPlan\s*\|\|\s*!selectedPlan\.eligible\s*\|\|\s*promotionsStore\.eligibilityLoading"/,
     );
 
     // Blocked windows list uses composite key and clamps start_date to serverToday

@@ -158,3 +158,29 @@ test('Admin genres route, navbar, dashboard tile, and AuthorBookFormView genre +
     assert.match(bookFormSource, /isStatusLocked/);
     assert.match(bookFormSource, /_inactiveCurrent/);
 });
+
+test('Genre badges and scheduled/cooldown promote locks appear across book lists and detail views', async () => {
+    const bookCardSource = await readFrontendFile('resources/js/components/BookCard.vue');
+    assert.match(bookCardSource, /book\.genre\?\.name/);
+
+    const homeSource = await readFrontendFile('resources/js/views/public/HomeView.vue');
+    assert.match(homeSource, /book\.genre\?\.name/);
+
+    const detailSource = await readFrontendFile('resources/js/views/public/BookDetailView.vue');
+    assert.match(detailSource, /book\.genre\?\.name/);
+
+    const authorBooksSource = await readFrontendFile('resources/js/views/author/AuthorBooksView.vue');
+    assert.match(authorBooksSource, /book\.genre\?\.name/);
+    assert.match(authorBooksSource, /upcoming_promotion_plan/);
+    assert.match(authorBooksSource, /promotion_cooldown/);
+    assert.match(authorBooksSource, /isBookPromotionBlocked/);
+
+    const authorDashSource = await readFrontendFile('resources/js/views/author/AuthorDashboardView.vue');
+    assert.match(authorDashSource, /book\.genre\?\.name/);
+    assert.match(authorDashSource, /upcoming_promotion_plan/);
+    assert.match(authorDashSource, /promotion_cooldown/);
+
+    const promoteSource = await readFrontendFile('resources/js/views/author/AuthorPromoteView.vue');
+    assert.match(promoteSource, /bookPromotionBlock/);
+    assert.match(promoteSource, /book_promotion_block/);
+});

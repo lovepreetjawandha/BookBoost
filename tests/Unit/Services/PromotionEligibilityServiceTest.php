@@ -234,7 +234,8 @@ test('assertEligibleForCheckout enforces weekdays, future dates, 30-day cross-pl
     expect(fn () => $service->assertEligibleForCheckout($childrensBook, $catalog['plans']['momma-says-read'], $pastMonday))
         ->toThrow(ValidationException::class);
 
-    // Cross-package 30-day cooldown: paid order on $anchorTuesday (far enough in future to test -30..-29..+29..+30)
+    // Cross-package 30-day cooldown + strict anti-bypass lock:
+    // While an active or scheduled paid promotion exists, the book is blocked from any new promotion booking
     $anchorTuesday = $today->addDays(40)->next(CarbonImmutable::TUESDAY);
     $paidOrder = PromotionOrder::create([
         'user_id' => $author->id,
@@ -248,6 +249,12 @@ test('assertEligibleForCheckout enforces weekdays, future dates, 30-day cross-pl
         'paid_at' => now(),
     ]);
 
+    $block = $service->getBookPromotionBlock($childrensBook);
+    expect($block)->not->toBeNull()
+        ->and($block['blocked'])->toBeTrue()
+        ->and($block['status'])->toBe('scheduled')
+        ->and($block['next_eligible_date'])->toBe($anchorTuesday->addDays(30)->toDateString());
+
     // Blocked windows include this paid order (-29 .. +29)
     $windows = $service->getBlockedWindowsForBook($childrensBook);
     expect($windows)->toHaveCount(1)
@@ -258,18 +265,13 @@ test('assertEligibleForCheckout enforces weekdays, future dates, 30-day cross-pl
             'plan_name' => 'Perma Free',
         ]);
 
-    // -1 day (Monday) and +27 days (Monday) are within 29 days -> rejected for Momma Says Read
+    // Any attempt while scheduled (even -30 or +30 days out) is rejected to prevent direct bypass
     expect(fn () => $service->assertEligibleForCheckout($childrensBook, $catalog['plans']['momma-says-read'], $anchorTuesday->subDay()))
         ->toThrow(ValidationException::class);
-    expect(fn () => $service->assertEligibleForCheckout($childrensBook, $catalog['plans']['momma-says-read'], $anchorTuesday->addDays(27)))
+    expect(fn () => $service->assertEligibleForCheckout($childrensBook, $catalog['plans']['momma-says-read'], $anchorTuesday->addDays(34)))
         ->toThrow(ValidationException::class);
 
-    // -29 days (Monday? Tuesday-29 is Monday!) -> diffInDays = 29 < 30 -> rejected!
-    expect(fn () => $service->assertEligibleForCheckout($childrensBook, $catalog['plans']['momma-says-read'], $anchorTuesday->subDays(29)))
-        ->toThrow(ValidationException::class);
-
-    // +29 days (Tuesday+29 is Wednesday; check Tuesday +28 is 28 < 30 rejected, Monday +34 is >= 30 allowed)
-    // Also test exact -30 and +30 boundaries using Romance book on Pillowtalkbooks (any weekday allowed)
+    // Test exact day-29 cooldown block vs day-30 unlock as calendar time advances
     $romanceFreeBook = Book::create([
         'user_id' => $author->id,
         'genre_id' => $catalog['genres']['romance']->id,
@@ -279,7 +281,7 @@ test('assertEligibleForCheckout enforces weekdays, future dates, 30-day cross-pl
         'status' => Book::STATUS_PUBLISHED,
     ]);
 
-    $anchorDate = $today->addDays(45);
+    $anchorDate = $today;
     PromotionOrder::create([
         'user_id' => $author->id,
         'book_id' => $romanceFreeBook->id,
@@ -292,14 +294,25 @@ test('assertEligibleForCheckout enforces weekdays, future dates, 30-day cross-pl
         'paid_at' => now(),
     ]);
 
-    expect(fn () => $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->subDays(29)))
-        ->toThrow(ValidationException::class);
-    expect(fn () => $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->addDays(29)))
-        ->toThrow(ValidationException::class);
+    try {
+        // Active today -> status 'active', blocked
+        expect($service->getBookPromotionBlock($romanceFreeBook)['status'])->toBe('active');
+        expect(fn () => $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->addDays(30)))
+            ->toThrow(ValidationException::class);
 
-    // Exactly -30 and +30 days are ALLOWED (diffInDays >= 30)
-    $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->subDays(30));
-    $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->addDays(30));
+        // Day +29 -> status 'cooldown', still blocked
+        CarbonImmutable::setTestNow($anchorDate->addDays(29));
+        expect($service->getBookPromotionBlock($romanceFreeBook)['status'])->toBe('cooldown');
+        expect(fn () => $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->addDays(30)))
+            ->toThrow(ValidationException::class);
+
+        // Day +30 -> cooldown complete, book is eligible again
+        CarbonImmutable::setTestNow($anchorDate->addDays(30));
+        expect($service->getBookPromotionBlock($romanceFreeBook))->toBeNull();
+        $service->assertEligibleForCheckout($romanceFreeBook, $catalog['plans']['pillowtalkbooks'], $anchorDate->addDays(30));
+    } finally {
+        CarbonImmutable::setTestNow();
+    }
 
     // Option B: failed and unpaid pending orders do NOT block dates or appear in blocked windows
     $thirdBook = Book::create([

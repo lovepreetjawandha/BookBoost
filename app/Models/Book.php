@@ -96,6 +96,25 @@ class Book extends Model
     }
 
     /**
+     * Resolve the earliest upcoming paid promotion order scheduled after today.
+     *
+     * @return HasOne<PromotionOrder, $this>
+     */
+    public function upcomingPromotionOrder(): HasOne
+    {
+        $today = CarbonImmutable::today()->toDateString();
+
+        return $this->hasOne(PromotionOrder::class)
+            ->ofMany(
+                ['promotion_date' => 'min', 'id' => 'min'],
+                function (Builder $query) use ($today): void {
+                    $query->where('status', PromotionOrder::STATUS_PAID)
+                        ->where('promotion_date', '>', $today);
+                }
+            );
+    }
+
+    /**
      * Filter to published books visible in the public catalog.
      *
      * @param  Builder<Book>  $q

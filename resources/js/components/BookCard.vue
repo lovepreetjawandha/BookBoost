@@ -76,6 +76,14 @@ const formattedPrice = computed(() => {
                 </span>
             </div>
 
+            <div v-if="book.genre?.name" class="mt-2">
+                <span
+                    class="inline-flex items-center rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-0.5 text-xs font-medium text-[#475569]"
+                >
+                    {{ book.genre.name }}
+                </span>
+            </div>
+
             <component
                 :is="targetRoute ? RouterLink : 'div'"
                 v-bind="targetRoute ? { to: targetRoute } : {}"

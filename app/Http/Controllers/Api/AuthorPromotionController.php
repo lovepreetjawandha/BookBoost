@@ -102,6 +102,7 @@ class AuthorPromotionController extends Controller
         return ApiResponse::successResponse([
             'server_today' => $todayString,
             'book' => BookResource::make($book)->resolve($request),
+            'book_promotion_block' => $eligibilityService->getBookPromotionBlock($book, $maxCooldown),
             'plans' => $evaluatedPlans,
             'blocked_windows' => $eligibilityService->getBlockedWindowsForBook($book, $maxCooldown),
         ]);

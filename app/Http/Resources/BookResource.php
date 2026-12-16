@@ -33,10 +33,13 @@ class BookResource extends JsonResource
             ? $this->genre
             : ($this->genre_id !== null ? $this->genre()->select(['id', 'name', 'slug'])->first() : null);
 
-        $includePromotionLock = $this->resource->relationLoaded('promotionOrders')
+        $includeAuthorPromotionContext = $this->resource->relationLoaded('promotionOrders')
             || ($request->is('api/author/*') && $request->user()?->id === $this->user_id);
 
         $activePlan = $activePromotion?->plan;
+        $eligibilityService = $includeAuthorPromotionContext
+            ? app(PromotionEligibilityService::class)
+            : null;
 
         return [
             'id' => $this->id,
@@ -56,6 +59,14 @@ class BookResource extends JsonResource
                 'promotion_date' => $activePromotion->promotion_date?->toDateString(),
                 'promotion_ends_at' => $activePromotion->promotion_ends_at?->toDateString(),
             ] : null,
+            'upcoming_promotion_plan' => $this->when(
+                $includeAuthorPromotionContext,
+                fn (): ?array => $eligibilityService?->getUpcomingPromotionSummary($this->resource)
+            ),
+            'promotion_cooldown' => $this->when(
+                $includeAuthorPromotionContext,
+                fn (): ?array => $eligibilityService?->getBookPromotionBlock($this->resource)
+            ),
             'author' => $author ? [
                 'id' => $author->id,
                 'name' => $author->name,
@@ -66,8 +77,8 @@ class BookResource extends JsonResource
                 'slug' => $genre->slug,
             ] : null,
             'promotion_lock' => $this->when(
-                $includePromotionLock,
-                fn (): ?array => app(PromotionEligibilityService::class)->getBookEditLock($this->resource)
+                $includeAuthorPromotionContext,
+                fn (): ?array => $eligibilityService?->getBookEditLock($this->resource)
             ),
             'created_at' => $this->created_at?->toISOString(),
         ];

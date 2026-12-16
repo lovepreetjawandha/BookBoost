@@ -140,6 +140,15 @@ class PromotionEligibilityService
             ]);
         }
 
+        $cooldownDays = max(0, (int) ($plan->cooldown_days ?? 30));
+        $bookBlock = $this->getBookPromotionBlock($book, $cooldownDays, forceQuery: true);
+        if ($bookBlock !== null) {
+            throw ValidationException::withMessages([
+                'book_token' => [$bookBlock['reason']],
+                'promotion_date' => [$bookBlock['reason']],
+            ]);
+        }
+
         $candidateDay = $this->toCalendarDay($date);
         $todayDay = $this->toCalendarDay($this->serverToday());
 
@@ -159,7 +168,6 @@ class PromotionEligibilityService
             }
         }
 
-        $cooldownDays = max(0, (int) ($plan->cooldown_days ?? 30));
         if ($cooldownDays === 0) {
             return;
         }
@@ -187,6 +195,134 @@ class PromotionEligibilityService
                 ]);
             }
         }
+    }
+
+    /**
+     * Return active, upcoming-scheduled, or 30-day cooldown block metadata for a book, or null when eligible.
+     *
+     * @return ?array{blocked: bool, status: string, plan_name: string, promotion_date: string, promotion_ends_at: ?string, next_eligible_date: string, reason: string}
+     */
+    public function getBookPromotionBlock(Book $book, int $cooldownDays = 30, bool $forceQuery = false): ?array
+    {
+        $todayDay = $this->toCalendarDay($this->serverToday());
+        $todayString = $todayDay->toDateString();
+        $cutoffString = $cooldownDays > 0 ? $todayDay->subDays($cooldownDays)->toDateString() : $todayString;
+
+        $paidOrders = (! $forceQuery && $book->relationLoaded('promotionOrders'))
+            ? $book->promotionOrders->where('status', PromotionOrder::STATUS_PAID)->values()
+            : $book->promotionOrders()
+                ->where('status', PromotionOrder::STATUS_PAID)
+                ->where(function (Builder $q) use ($todayString, $cutoffString, $cooldownDays): void {
+                    $q->where('promotion_ends_at', '>', $todayString);
+                    if ($cooldownDays > 0) {
+                        $q->orWhere('promotion_date', '>', $cutoffString);
+                    }
+                })
+                ->with('plan:id,name')
+                ->orderByDesc('promotion_date')
+                ->orderByDesc('id')
+                ->get();
+
+        $paidOrders->loadMissing('plan:id,name');
+
+        $blocking = [];
+        foreach ($paidOrders as $order) {
+            if ($order->promotion_date === null) {
+                continue;
+            }
+
+            $startDay = $this->toCalendarDay($order->promotion_date);
+            $endsDay = $order->promotion_ends_at !== null ? $this->toCalendarDay($order->promotion_ends_at) : null;
+
+            $isRunningOrFuture = $endsDay !== null && $endsDay->gt($todayDay);
+            $isInCooldown = $cooldownDays > 0 && $startDay->addDays($cooldownDays)->gt($todayDay);
+
+            if (! $isRunningOrFuture && ! $isInCooldown) {
+                continue;
+            }
+
+            $nextEligibleDay = $startDay->addDays($cooldownDays);
+            if ($endsDay !== null && $endsDay->gt($nextEligibleDay)) {
+                $nextEligibleDay = $endsDay;
+            }
+            if ($nextEligibleDay->lte($todayDay)) {
+                $nextEligibleDay = $todayDay->addDay();
+            }
+
+            $planName = $order->plan?->name ?? 'Promotion';
+
+            if ($startDay->gt($todayDay)) {
+                $status = 'scheduled';
+                $reason = "This book already has a scheduled {$planName} promotion on {$startDay->format('M j, Y')}. Another promotion cannot be booked until {$nextEligibleDay->format('M j, Y')}.";
+            } elseif ($isRunningOrFuture) {
+                $status = 'active';
+                $endLabel = $endsDay !== null ? $endsDay->format('M j, Y') : $startDay->format('M j, Y');
+                $reason = "This book is currently featured under {$planName} (through {$endLabel}). Another promotion cannot be booked until {$nextEligibleDay->format('M j, Y')}.";
+            } else {
+                $status = 'cooldown';
+                $reason = "This book was promoted under {$planName} on {$startDay->format('M j, Y')}. Another promotion cannot be booked until {$nextEligibleDay->format('M j, Y')} ({$cooldownDays}-day cooldown).";
+            }
+
+            $blocking[] = [
+                'blocked' => true,
+                'status' => $status,
+                'plan_name' => $planName,
+                'promotion_date' => $startDay->toDateString(),
+                'promotion_ends_at' => $endsDay?->toDateString(),
+                'next_eligible_date' => $nextEligibleDay->toDateString(),
+                'reason' => $reason,
+            ];
+        }
+
+        if ($blocking === []) {
+            return null;
+        }
+
+        usort($blocking, fn (array $a, array $b): int => strcmp($b['next_eligible_date'], $a['next_eligible_date']));
+
+        return $blocking[0];
+    }
+
+    /**
+     * Resolve the earliest upcoming paid promotion summary for an author's book, or null.
+     *
+     * @return ?array{id: int, name: string, duration_days: int, promotion_date: ?string, promotion_ends_at: ?string}
+     */
+    public function getUpcomingPromotionSummary(Book $book): ?array
+    {
+        $todayDay = $this->toCalendarDay($this->serverToday());
+        $order = null;
+
+        if ($book->relationLoaded('upcomingPromotionOrder')) {
+            $order = $book->upcomingPromotionOrder;
+        } elseif ($book->relationLoaded('promotionOrders')) {
+            $order = $book->promotionOrders
+                ->filter(fn (PromotionOrder $item): bool => $item->status === PromotionOrder::STATUS_PAID
+                    && $item->promotion_date !== null
+                    && $this->toCalendarDay($item->promotion_date)->gt($todayDay))
+                ->sortBy([['promotion_date', 'asc'], ['id', 'asc']])
+                ->first();
+        } else {
+            $order = $book->upcomingPromotionOrder()->with('plan:id,name,duration_days')->first();
+        }
+
+        if ($order === null) {
+            return null;
+        }
+
+        $order->loadMissing('plan:id,name,duration_days');
+        $plan = $order->plan;
+        if ($plan === null) {
+            return null;
+        }
+
+        return [
+            'id' => $plan->id,
+            'name' => $plan->name,
+            'duration_days' => $plan->duration_days,
+            'promotion_date' => $order->promotion_date?->toDateString(),
+            'promotion_ends_at' => $order->promotion_ends_at?->toDateString(),
+        ];
     }
 
     /**
@@ -294,6 +430,38 @@ class PromotionEligibilityService
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
         }
+    }
+
+    /**
+     * Constrain an Eloquent relation or query to lockable or cooldown-relevant promotion orders for author book views.
+     *
+     * @param  Builder<PromotionOrder>|HasMany<PromotionOrder, Book>  $query
+     */
+    public function constrainAuthorBookOrdersQuery(Builder|HasMany $query, int $cooldownDays = 30): void
+    {
+        $todayDay = $this->toCalendarDay($this->serverToday());
+        $todayString = $todayDay->toDateString();
+        $cutoffString = $todayDay->subDays(max(0, $cooldownDays))->toDateString();
+
+        $query->where(function (Builder $windowQuery) use ($todayString, $cutoffString, $cooldownDays): void {
+            $windowQuery->where('promotion_ends_at', '>', $todayString);
+
+            if ($cooldownDays > 0) {
+                $windowQuery->orWhere(function (Builder $paidCooldown) use ($cutoffString): void {
+                    $paidCooldown->where('status', PromotionOrder::STATUS_PAID)
+                        ->where('promotion_date', '>', $cutoffString);
+                });
+            }
+        })
+            ->where(function (Builder $statusQuery): void {
+                $statusQuery->where('status', PromotionOrder::STATUS_PAID)
+                    ->orWhere(function (Builder $pendingQuery): void {
+                        $pendingQuery->pendingActive();
+                    });
+            })
+            ->with('plan.genres:id,name,slug')
+            ->orderBy('promotion_date')
+            ->orderBy('id');
     }
 
     /**

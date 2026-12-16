@@ -1029,7 +1029,10 @@ test('eligibility endpoint returns server_today, plan rules evaluation, and paid
         ]);
 
     expect($romanceRes->json('data.server_today'))->toBe($today->toDateString())
-        ->and($romanceRes->json('data.book.public_token'))->toBe($paidRomanceBook->public_token);
+        ->and($romanceRes->json('data.book.public_token'))->toBe($paidRomanceBook->public_token)
+        ->and($romanceRes->json('data.book_promotion_block.blocked'))->toBeTrue()
+        ->and($romanceRes->json('data.book_promotion_block.status'))->toBe('scheduled')
+        ->and($romanceRes->json('data.book_promotion_block.next_eligible_date'))->toBe($paidDate->addDays(30)->toDateString());
 
     $romancePlans = collect($romanceRes->json('data.plans'))->keyBy('slug');
     expect($romancePlans['pillowtalkbooks']['eligible'])->toBeTrue()
@@ -1059,6 +1062,7 @@ test('eligibility endpoint returns server_today, plan rules evaluation, and paid
         ->and($kidsPlans['momma-says-read']['ineligible_reason'])->toBeNull()
         ->and($kidsPlans['perma-free']['eligible'])->toBeTrue()
         ->and($kidsPlans['perma-free']['ineligible_reason'])->toBeNull()
+        ->and($kidsRes->json('data.book_promotion_block'))->toBeNull()
         ->and($kidsRes->json('data.blocked_windows'))->toBe([]);
 });
 
@@ -1166,18 +1170,33 @@ test('checkout enforces genre, free book price, weekdays, strict date format, an
             ->assertJsonStructure(['errors' => ['promotion_date']]);
     }
 
-    // Day +36 (Tuesday) succeeds on same book, and another book by same author succeeds on $tuesday
+    // Direct API bypass while scheduled is rejected even for +36 days out, until 30 days have passed
     $this->withToken($token)->postJson('/api/author/checkout', [
         'book_token' => $freeChildrens->public_token,
         'plan_id' => $plans['perma-free']->id,
         'promotion_date' => $monday->addDays(36)->toDateString(),
-    ])->assertCreated();
+    ])
+        ->assertStatus(422)
+        ->assertJsonStructure(['errors' => ['book_token', 'promotion_date']]);
 
+    // Another book by same author still succeeds immediately on $tuesday
     $this->withToken($token)->postJson('/api/author/checkout', [
         'book_token' => $secondFreeChildrens->public_token,
         'plan_id' => $plans['perma-free']->id,
         'promotion_date' => $tuesday->toDateString(),
     ])->assertCreated();
+
+    // Once 30+ days have passed since $monday, $freeChildrens becomes eligible again
+    try {
+        CarbonImmutable::setTestNow($monday->addDays(30));
+        $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $freeChildrens->public_token,
+            'plan_id' => $plans['perma-free']->id,
+            'promotion_date' => $monday->addDays(36)->toDateString(),
+        ])->assertCreated();
+    } finally {
+        CarbonImmutable::setTestNow();
+    }
 });
 
 test('option b checkout supersession cancels prior unpaid pending order and marks it failed', function () {

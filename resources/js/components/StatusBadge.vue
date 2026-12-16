@@ -17,6 +17,7 @@ const VARIANT_CLASSES = {
     published: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     replied: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     featured: 'border-emerald-200 bg-emerald-50 text-[#059669]',
+    scheduled: 'border-[#3B499B]/25 bg-[#3B499B]/10 text-[#3B499B]',
     active: 'border-emerald-200 bg-emerald-50 text-[#059669]',
     pending: 'border-amber-200 bg-amber-50 text-amber-800',
     draft: 'border-slate-200 bg-slate-100 text-slate-700',

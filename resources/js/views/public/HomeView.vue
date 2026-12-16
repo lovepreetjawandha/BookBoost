@@ -278,7 +278,13 @@ onMounted(() => {
                                         <p class="mt-0.5 truncate text-xs text-[#64748B]">
                                             {{ book.author?.name || 'Independent author' }}
                                         </p>
-                                        <div class="mt-1.5 flex items-center gap-2">
+                                        <div class="mt-1.5 flex flex-wrap items-center gap-2">
+                                            <span
+                                                v-if="book.genre?.name"
+                                                class="inline-flex items-center rounded-full border border-slate-200 bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#475569]"
+                                            >
+                                                {{ book.genre.name }}
+                                            </span>
                                             <StatusBadge
                                                 v-if="book.is_featured"
                                                 status="featured"

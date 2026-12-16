@@ -826,15 +826,20 @@ test('burst checkout simulation on the same book enforces option b supersession 
     expect(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PAID)->count())->toBe(1)
         ->and(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PENDING)->count())->toBe(0);
 
-    // 4. Checkout outside the 30-day window succeeds cleanly
-    $this->withToken($token)->postJson('/api/author/checkout', [
-        'book_token' => $book->public_token,
-        'plan_id' => $plan->id,
-        'promotion_date' => $paidAnchorDate->addDays(30)->toDateString(),
-    ])->assertCreated();
+    // 4. Once 30 days have passed since $paidAnchorDate, checkout succeeds cleanly
+    try {
+        CarbonImmutable::setTestNow($paidAnchorDate->addDays(30));
+        $this->withToken($token)->postJson('/api/author/checkout', [
+            'book_token' => $book->public_token,
+            'plan_id' => $plan->id,
+            'promotion_date' => $paidAnchorDate->addDays(30)->toDateString(),
+        ])->assertCreated();
 
-    expect(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PAID)->count())->toBe(1)
-        ->and(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PENDING)->count())->toBe(1);
+        expect(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PAID)->count())->toBe(1)
+            ->and(PromotionOrder::where('book_id', $book->id)->where('status', PromotionOrder::STATUS_PENDING)->count())->toBe(1);
+    } finally {
+        CarbonImmutable::setTestNow();
+    }
 });
 
 test('throttle checkout enforces 429 ceiling across checkout, order cancel, and promotion eligibility', function () {

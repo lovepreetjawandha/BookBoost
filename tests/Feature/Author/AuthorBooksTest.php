@@ -828,3 +828,63 @@ test('author book updates enforce edit locks while paid or live pending promotio
         ->assertJsonPath('data.title', 'Allowed Title Refinement')
         ->assertJsonPath('data.price', '6.99');
 });
+
+test('author books list exposes upcoming_promotion_plan and promotion_cooldown without leaking them to public catalog', function () {
+    $author = createAuthorBooksTestUser(User::ROLE_AUTHOR, 'Schedule List Author', 'sched-list');
+    $token = $author->createToken('test')->plainTextToken;
+    $childrens = ensureAuthorBooksTestGenre('childrens', "Children's");
+
+    $momma = PromotionPlan::updateOrCreate(
+        ['slug' => 'momma-says-read'],
+        [
+            'name' => 'Momma Says Read',
+            'price' => '25.00',
+            'description' => 'Monday childrens package.',
+            'duration_days' => 1,
+            'active' => true,
+            'all_genres' => false,
+            'requires_free_book' => false,
+            'allowed_weekdays' => [1],
+            'cooldown_days' => 30,
+        ]
+    );
+    $momma->genres()->sync([$childrens->id]);
+
+    $scheduledBook = createAuthorBooksTestBook($author, [
+        'title' => 'Upcoming Scheduled Title',
+        'genre_id' => $childrens->id,
+        'price' => '9.99',
+        'status' => Book::STATUS_PUBLISHED,
+    ]);
+
+    $futureMonday = CarbonImmutable::today()->next(CarbonImmutable::MONDAY);
+    PromotionOrder::create([
+        'user_id' => $author->id,
+        'book_id' => $scheduledBook->id,
+        'plan_id' => $momma->id,
+        'promotion_date' => $futureMonday,
+        'promotion_ends_at' => $futureMonday->addDay(),
+        'amount' => '25.00',
+        'status' => PromotionOrder::STATUS_PAID,
+        'stripe_payment_intent_id' => 'pi_sched_list_'.uniqid('', true),
+        'paid_at' => now(),
+    ]);
+
+    $authorIndexRes = $this->withToken($token)->getJson('/api/author/books')->assertOk();
+    $item = collect($authorIndexRes->json('data'))->firstWhere('public_token', $scheduledBook->public_token);
+
+    expect($item)->not->toBeNull()
+        ->and($item['genre']['name'])->toBe("Children's")
+        ->and($item['is_featured'])->toBeFalse()
+        ->and($item['upcoming_promotion_plan']['name'])->toBe('Momma Says Read')
+        ->and($item['upcoming_promotion_plan']['promotion_date'])->toBe($futureMonday->toDateString())
+        ->and($item['promotion_cooldown']['blocked'])->toBeTrue()
+        ->and($item['promotion_cooldown']['status'])->toBe('scheduled')
+        ->and($item['promotion_cooldown']['next_eligible_date'])->toBe($futureMonday->addDays(30)->toDateString());
+
+    $publicRes = $this->getJson("/api/public/books/{$scheduledBook->public_token}")->assertOk();
+    expect($publicRes->json('data.genre.name'))->toBe("Children's")
+        ->and($publicRes->json('data'))->not->toHaveKey('promotion_cooldown')
+        ->and($publicRes->json('data'))->not->toHaveKey('promotion_lock')
+        ->and($publicRes->json('data'))->not->toHaveKey('upcoming_promotion_plan');
+});

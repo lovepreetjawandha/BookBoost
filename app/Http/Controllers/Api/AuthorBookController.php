@@ -197,7 +197,7 @@ class AuthorBookController extends Controller
             'genre:id,name,slug',
             'activePromotionOrder.plan:id,name,duration_days',
             'promotionOrders' => static function ($query) use ($eligibilityService): void {
-                $eligibilityService->constrainLockableOrdersQuery($query);
+                $eligibilityService->constrainAuthorBookOrdersQuery($query);
             },
         ];
     }

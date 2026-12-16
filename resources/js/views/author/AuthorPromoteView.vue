@@ -127,6 +127,8 @@ const serverToday = computed(
 
 const blockedWindows = computed(() => currentEligibility.value?.blocked_windows ?? []);
 
+const bookPromotionBlock = computed(() => currentEligibility.value?.book_promotion_block ?? null);
+
 const minPickerDate = computed(() => parseLocalDateOnly(serverToday.value) ?? new Date());
 
 const pickerStartDate = computed(
@@ -152,6 +154,7 @@ const previewEndDate = computed(() => {
 const canInitiateCheckout = computed(() =>
     Boolean(
         selectedBook.value &&
+        !bookPromotionBlock.value?.blocked &&
         selectedPlan.value &&
         selectedPlan.value.eligible !== false &&
         promotionDate.value &&
@@ -222,7 +225,10 @@ function applyInitialBookSelection() {
     }
 
     if (publishedBooks.value.length > 0 && !selectedBookToken.value) {
-        selectedBookToken.value = publishedBooks.value[0].public_token ?? '';
+        const firstUnblocked = publishedBooks.value.find(
+            (book) => !book.promotion_cooldown?.blocked && !book.is_featured && !book.upcoming_promotion_plan,
+        );
+        selectedBookToken.value = (firstUnblocked ?? publishedBooks.value[0]).public_token ?? '';
     }
 }
 
@@ -256,6 +262,14 @@ function syncDateForCurrentSelection({ showSwitchNotice = false } = {}) {
 }
 
 function reconcilePlanAndDateAfterEligibility(data, { isInitial = false } = {}) {
+    if (data?.book_promotion_block?.blocked) {
+        selectedPlanId.value = null;
+        promotionDate.value = '';
+        planSwitchNotice.value = '';
+        dateSwitchNotice.value = '';
+        return;
+    }
+
     const plans = Array.isArray(data?.plans) ? data.plans : [];
     const previousPlanId = selectedPlanId.value !== null ? Number(selectedPlanId.value) : null;
     const previousPlan = plans.find((plan) => plan.id === previousPlanId) ?? null;
@@ -369,7 +383,12 @@ function handleBookChange() {
 }
 
 function handleSelectPlan(plan) {
-    if (Boolean(eligibilityError.value) || !plan.eligible || promotionsStore.eligibilityLoading) {
+    if (
+        Boolean(eligibilityError.value) ||
+        Boolean(bookPromotionBlock.value?.blocked) ||
+        !plan.eligible ||
+        promotionsStore.eligibilityLoading
+    ) {
         return;
     }
 
@@ -390,6 +409,9 @@ function validateStepOne() {
 
     if (!selectedBook.value) {
         setFieldError('book_token', 'Please select a published book to promote.');
+        valid = false;
+    } else if (bookPromotionBlock.value?.blocked) {
+        setFieldError('book_token', bookPromotionBlock.value.reason);
         valid = false;
     }
 
@@ -828,7 +850,11 @@ onBeforeUnmount(() => {
                                         :key="book.public_token ?? book.id"
                                         :value="book.public_token"
                                     >
-                                        {{ book.title }}{{ book.genre?.name ? ` — ${book.genre.name}` : '' }} ({{ formatCurrency(book.price) }})
+                                        {{ book.title }}{{ book.genre?.name ? ` — ${book.genre.name}` : '' }} ({{ formatCurrency(book.price) }}){{
+                                            book.promotion_cooldown?.blocked
+                                                ? ` · ${book.is_featured ? 'Active' : book.upcoming_promotion_plan ? 'Scheduled' : 'Cooldown'} until ${formatDisplayDate(book.promotion_cooldown.next_eligible_date)}`
+                                                : ''
+                                        }}
                                     </option>
                                 </select>
                             </template>
@@ -871,6 +897,24 @@ onBeforeUnmount(() => {
                             >
                                 Checking eligibility...
                             </span>
+                        </div>
+
+                        <div
+                            v-if="bookPromotionBlock?.blocked"
+                            class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+                            role="alert"
+                        >
+                            <div class="flex items-start gap-2.5">
+                                <Lock class="mt-0.5 h-4 w-4 shrink-0 text-amber-700" :stroke-width="1.5" />
+                                <div>
+                                    <p class="font-semibold">
+                                        Promotion unavailable during active/scheduled window & 30-day cooldown
+                                    </p>
+                                    <p class="mt-1 leading-relaxed text-amber-900">
+                                        {{ bookPromotionBlock.reason }}
+                                    </p>
+                                </div>
+                            </div>
                         </div>
 
                         <div
@@ -936,10 +980,10 @@ onBeforeUnmount(() => {
                             v-for="plan in displayPlans"
                             :key="plan.id"
                             type="button"
-                            :disabled="Boolean(eligibilityError) || !plan.eligible || promotionsStore.eligibilityLoading"
+                            :disabled="Boolean(eligibilityError) || Boolean(bookPromotionBlock?.blocked) || !plan.eligible || promotionsStore.eligibilityLoading"
                             class="flex flex-col rounded-lg border p-5 text-left transition"
                             :class="
-                                Boolean(eligibilityError) || !plan.eligible
+                                Boolean(eligibilityError) || Boolean(bookPromotionBlock?.blocked) || !plan.eligible
                                     ? 'cursor-not-allowed border-slate-200 bg-slate-50/70 opacity-75'
                                     : Number(selectedPlanId) === plan.id
                                         ? 'border-[#3B499B] bg-[#F8FAFC] ring-1 ring-[#3B499B]'
@@ -978,14 +1022,14 @@ onBeforeUnmount(() => {
                                     <span
                                         class="flex h-5 w-5 items-center justify-center rounded-full border transition"
                                         :class="
-                                            Boolean(eligibilityError) || !plan.eligible
+                                            Boolean(eligibilityError) || Boolean(bookPromotionBlock?.blocked) || !plan.eligible
                                                 ? 'border-slate-200 bg-slate-100'
                                                 : Number(selectedPlanId) === plan.id
                                                     ? 'border-[#3B499B] bg-[#3B499B] text-white'
                                                     : 'border-slate-300 bg-white'
                                         "
                                     >
-                                        <Check v-if="!eligibilityError && plan.eligible && Number(selectedPlanId) === plan.id" class="h-3 w-3" :stroke-width="2" />
+                                        <Check v-if="!eligibilityError && !bookPromotionBlock?.blocked && plan.eligible && Number(selectedPlanId) === plan.id" class="h-3 w-3" :stroke-width="2" />
                                     </span>
                                 </div>
                             </div>
@@ -1093,7 +1137,7 @@ onBeforeUnmount(() => {
                                     :start-date="pickerStartDate"
                                     :filters="{ weekDays: disabledPickerWeekdays }"
                                     :disabled-dates="isPickerDateDisabled"
-                                    :disabled="Boolean(eligibilityError) || !selectedBook || !selectedPlan || !selectedPlan.eligible || promotionsStore.eligibilityLoading"
+                                    :disabled="Boolean(eligibilityError) || Boolean(bookPromotionBlock?.blocked) || !selectedBook || !selectedPlan || !selectedPlan.eligible || promotionsStore.eligibilityLoading"
                                     :input-attrs="{ id: fieldId, clearable: false }"
                                     placeholder="Select an eligible start date"
                                     @update:model-value="handleDatePicked"

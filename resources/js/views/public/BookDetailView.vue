@@ -197,10 +197,16 @@ onMounted(() => {
 
                 <!-- Details Column -->
                 <div class="lg:col-span-7">
-                    <div v-if="book.is_featured" class="mb-4 flex flex-wrap items-center gap-2">
-                        <StatusBadge status="featured" label="Featured" />
+                    <div v-if="book.is_featured || book.genre?.name" class="mb-4 flex flex-wrap items-center gap-2">
                         <span
-                            v-if="book.active_promotion_plan?.name"
+                            v-if="book.genre?.name"
+                            class="inline-flex items-center rounded-full border border-slate-200 bg-[#F8FAFC] px-3 py-0.5 text-xs font-medium text-[#475569]"
+                        >
+                            {{ book.genre.name }}
+                        </span>
+                        <StatusBadge v-if="book.is_featured" status="featured" label="Featured" />
+                        <span
+                            v-if="book.is_featured && book.active_promotion_plan?.name"
                             class="inline-flex items-center rounded-full border border-slate-200 bg-[#F8FAFC] px-3 py-0.5 text-xs font-medium text-[#475569]"
                         >
                             {{ book.active_promotion_plan.name }}

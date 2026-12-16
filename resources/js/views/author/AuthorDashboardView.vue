@@ -321,10 +321,26 @@ onMounted(() => {
                                     </p>
                                     <div class="mt-1 flex flex-wrap items-center gap-1.5">
                                         <StatusBadge :status="book.status" />
+                                        <span
+                                            v-if="book.genre?.name"
+                                            class="inline-flex items-center rounded-full border border-slate-200 bg-[#F8FAFC] px-2 py-0.5 text-xs font-medium text-[#475569]"
+                                        >
+                                            {{ book.genre.name }}
+                                        </span>
                                         <StatusBadge
                                             v-if="book.is_featured"
                                             status="featured"
                                             label="Featured"
+                                        />
+                                        <StatusBadge
+                                            v-else-if="book.upcoming_promotion_plan"
+                                            status="scheduled"
+                                            label="Scheduled"
+                                        />
+                                        <StatusBadge
+                                            v-else-if="book.promotion_cooldown?.blocked"
+                                            status="pending"
+                                            label="Cooldown"
                                         />
                                         <span class="text-xs text-[#64748B] tabular-nums">
                                             {{ formatCurrency(book.price) }}
@@ -334,8 +350,17 @@ onMounted(() => {
                             </div>
 
                             <div class="flex shrink-0 items-center gap-2">
+                                <button
+                                    v-if="book.status === 'published' && (book.promotion_cooldown?.blocked || book.is_featured || book.upcoming_promotion_plan)"
+                                    type="button"
+                                    disabled
+                                    :title="book.promotion_cooldown?.reason || 'This book already has an active or scheduled promotion.'"
+                                    class="cursor-not-allowed rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-400"
+                                >
+                                    {{ book.is_featured ? 'Promoted' : book.upcoming_promotion_plan ? 'Scheduled' : 'Cooldown' }}
+                                </button>
                                 <RouterLink
-                                    v-if="book.status === 'published'"
+                                    v-else-if="book.status === 'published'"
                                     :to="authorPromoteRoute(book)"
                                     class="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#3B499B] transition hover:bg-slate-50"
                                 >
