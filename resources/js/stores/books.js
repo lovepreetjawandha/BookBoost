@@ -17,6 +17,9 @@ export const useBooksStore = defineStore('books', () => {
     const authorMeta = ref(null);
     const authorLoading = ref(false);
 
+    const genres = ref([]);
+    const genresLoading = ref(false);
+
     async function fetchFeaturedBooks(search = '') {
         featuredLoading.value = true;
 
@@ -61,6 +64,18 @@ export const useBooksStore = defineStore('books', () => {
             return currentBook.value;
         } finally {
             currentBookLoading.value = false;
+        }
+    }
+
+    async function fetchAuthorGenres() {
+        genresLoading.value = true;
+
+        try {
+            const response = await api.get('/author/genres');
+            genres.value = response.data?.data ?? [];
+            return genres.value;
+        } finally {
+            genresLoading.value = false;
         }
     }
 
@@ -152,9 +167,12 @@ export const useBooksStore = defineStore('books', () => {
         authorBooks,
         authorMeta,
         authorLoading,
+        genres,
+        genresLoading,
         fetchFeaturedBooks,
         fetchPublicBooks,
         fetchPublicBook,
+        fetchAuthorGenres,
         fetchAuthorBooks,
         fetchAuthorBook,
         createAuthorBook,

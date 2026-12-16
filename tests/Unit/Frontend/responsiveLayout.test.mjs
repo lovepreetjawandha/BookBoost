@@ -51,6 +51,7 @@ test('Data table views use mobile/tablet card layout below lg and overflow-x-aut
         'resources/js/views/author/AuthorBooksView.vue',
         'resources/js/views/author/AuthorPromotionsView.vue',
         'resources/js/views/admin/AdminAuthorsView.vue',
+        'resources/js/views/admin/AdminGenresView.vue',
         'resources/js/views/admin/AdminOrdersView.vue',
         'resources/js/views/admin/AdminSubscribersView.vue',
     ];

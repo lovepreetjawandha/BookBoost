@@ -105,6 +105,12 @@ const routes = [
         meta: { requiresAuth: true, role: 'admin', title: 'Newsletter Subscribers' },
     },
     {
+        path: '/admin/genres',
+        name: 'admin.genres',
+        component: () => import('../views/admin/AdminGenresView.vue'),
+        meta: { requiresAuth: true, role: 'admin', title: 'Genres' },
+    },
+    {
         path: '/:pathMatch(.*)*',
         name: 'not-found',
         component: () => import('../views/public/NotFoundView.vue'),

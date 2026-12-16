@@ -221,7 +221,7 @@ onMounted(() => {
             </div>
 
             <!-- Quick Navigation Desk Tiles -->
-            <div class="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <RouterLink
                     :to="{ name: 'admin.authors' }"
                     class="group flex items-start justify-between rounded-lg border border-slate-200 bg-white p-5 transition hover:border-slate-300"
@@ -232,6 +232,24 @@ onMounted(() => {
                         </h2>
                         <p class="mt-1 text-sm text-[#475569]">
                             Browse author accounts, emails, book totals, and join dates.
+                        </p>
+                    </div>
+                    <ArrowRight
+                        class="mt-1 h-4 w-4 shrink-0 text-[#64748B] transition group-hover:translate-x-0.5 group-hover:text-[#3B499B]"
+                        :stroke-width="1.5"
+                    />
+                </RouterLink>
+
+                <RouterLink
+                    :to="{ name: 'admin.genres' }"
+                    class="group flex items-start justify-between rounded-lg border border-slate-200 bg-white p-5 transition hover:border-slate-300"
+                >
+                    <div>
+                        <h2 class="font-serif text-lg font-medium text-[#0F172A] group-hover:text-[#3B499B]">
+                            Genres
+                        </h2>
+                        <p class="mt-1 text-sm text-[#475569]">
+                            Create, rename, or deactivate catalog genres and review book totals.
                         </p>
                     </div>
                     <ArrowRight

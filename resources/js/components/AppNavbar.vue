@@ -33,6 +33,7 @@ const navLinks = computed(() => {
         return [
             { label: 'Overview', to: { name: 'admin.dashboard' } },
             { label: 'Authors', to: { name: 'admin.authors' } },
+            { label: 'Genres', to: { name: 'admin.genres' } },
             { label: 'Orders', to: { name: 'admin.orders' } },
             { label: 'Inquiries', to: { name: 'admin.inquiries' } },
             { label: 'Subscribers', to: { name: 'admin.subscribers' } },

@@ -5,6 +5,7 @@ import {
     AlertCircle,
     ArrowLeft,
     BookOpen,
+    Lock,
     Save,
     Upload,
     X,
@@ -21,6 +22,7 @@ import {
     COVER_FILE_ACCEPT,
     validateCoverFile,
 } from '../../utils/coverValidation';
+import { formatDisplayDate } from '../../utils/formatters';
 
 const coverFormatHint = `Allowed formats: ${ALLOWED_COVER_FORMATS_LABEL} (up to 2 MB).`;
 
@@ -52,11 +54,14 @@ const isEditMode = computed(() => bookToken.value !== null);
 
 const loadingBook = ref(false);
 const loadError = ref('');
+const genresLoadError = ref('');
 const submitting = ref(false);
+const loadedBook = ref(null);
 
 const form = reactive({
     title: '',
     description: '',
+    genre_id: '',
     price: '',
     status: 'published',
 });
@@ -71,6 +76,40 @@ const fileInputRef = ref(null);
 
 const activeCoverPreview = computed(() => previewObjectUrl.value || existingCoverUrl.value);
 const descriptionLength = computed(() => form.description.trim().length);
+
+const availableGenres = computed(() => {
+    const activeGenres = Array.isArray(booksStore.genres) ? booksStore.genres : [];
+    const existingGenre = loadedBook.value?.genre;
+
+    if (
+        isEditMode.value &&
+        existingGenre &&
+        existingGenre.id !== undefined &&
+        existingGenre.id !== null &&
+        !activeGenres.some((genre) => Number(genre.id) === Number(existingGenre.id))
+    ) {
+        return [
+            ...activeGenres,
+            {
+                ...existingGenre,
+                active: false,
+                _inactiveCurrent: true,
+            },
+        ].sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
+    }
+
+    return activeGenres;
+});
+
+const promotionLock = computed(() =>
+    isEditMode.value ? loadedBook.value?.promotion_lock ?? null : null,
+);
+const lockedFields = computed(() =>
+    Array.isArray(promotionLock.value?.locked_fields) ? promotionLock.value.locked_fields : [],
+);
+const isPriceLocked = computed(() => lockedFields.value.includes('price'));
+const isGenreLocked = computed(() => lockedFields.value.includes('genre_id'));
+const isStatusLocked = computed(() => lockedFields.value.includes('status'));
 
 function revokePreviewUrl() {
     if (previewObjectUrl.value) {
@@ -95,10 +134,12 @@ function resetFormState() {
     clearSelectedFile();
     loadError.value = '';
     loadingBook.value = false;
+    loadedBook.value = null;
     existingCoverUrl.value = null;
     existingCoverStatus.value = 'published';
     form.title = '';
     form.description = '';
+    form.genre_id = '';
     form.price = '';
     form.status = 'published';
 }
@@ -167,6 +208,13 @@ function validateClient() {
         valid = false;
     }
 
+    const rawGenreId = String(form.genre_id ?? '').trim();
+    const numericGenreId = Number(rawGenreId);
+    if (!rawGenreId || !Number.isInteger(numericGenreId) || numericGenreId <= 0) {
+        setFieldError('genre_id', 'Please select a book genre.');
+        valid = false;
+    }
+
     const rawPrice = String(form.price).trim();
     const numericPrice = Number(rawPrice);
     if (rawPrice === '' || !Number.isFinite(numericPrice)) {
@@ -194,6 +242,20 @@ function validateClient() {
     return valid;
 }
 
+async function loadGenres() {
+    genresLoadError.value = '';
+
+    try {
+        await booksStore.fetchAuthorGenres();
+    } catch (error) {
+        if (error?.response?.status !== 429) {
+            genresLoadError.value = extractApiError(error, 'Unable to load genres.');
+        } else {
+            genresLoadError.value = 'Rate limit reached while loading genres. Please retry.';
+        }
+    }
+}
+
 async function loadExistingBook() {
     resetFormState();
 
@@ -211,8 +273,13 @@ async function loadExistingBook() {
             return;
         }
 
+        loadedBook.value = book;
         form.title = book.title ?? '';
         form.description = book.description ?? '';
+        form.genre_id =
+            book.genre_id !== undefined && book.genre_id !== null
+                ? String(book.genre_id)
+                : '';
         form.price = book.price !== undefined && book.price !== null ? String(book.price) : '';
         form.status = book.status === 'draft' ? 'draft' : 'published';
         existingCoverUrl.value = resolveBookCoverUrl(book);
@@ -246,6 +313,7 @@ async function handleSubmit() {
         const payload = new FormData();
         payload.append('title', form.title.trim());
         payload.append('description', form.description.trim());
+        payload.append('genre_id', String(Number(form.genre_id)));
         payload.append('price', Number(form.price).toFixed(2));
         payload.append('status', form.status);
 
@@ -272,12 +340,15 @@ async function handleSubmit() {
 watch(
     () => route.params.publicToken,
     () => {
+        if (booksStore.genres.length === 0) {
+            loadGenres();
+        }
         loadExistingBook();
     },
 );
 
 onMounted(() => {
-    loadExistingBook();
+    Promise.all([loadGenres(), loadExistingBook()]);
 });
 
 onBeforeUnmount(() => {
@@ -430,6 +501,41 @@ onBeforeUnmount(() => {
 
                 <!-- Metadata Fields Column -->
                 <div class="space-y-6 md:col-span-8">
+                    <div
+                        v-if="promotionLock"
+                        class="rounded-lg border border-[#3B499B]/25 bg-[#F8FAFC] p-4 text-sm text-[#0F172A]"
+                        role="status"
+                    >
+                        <div class="flex items-start gap-3">
+                            <Lock class="mt-0.5 h-4 w-4 shrink-0 text-[#3B499B]" :stroke-width="1.5" />
+                            <div class="space-y-1.5">
+                                <p class="font-medium text-[#0F172A]">
+                                    Promotion edit lock active
+                                </p>
+                                <p class="text-xs leading-relaxed text-[#475569]">
+                                    {{ promotionLock.reason }}
+                                </p>
+                                <ul
+                                    v-if="promotionLock.orders && promotionLock.orders.length > 0"
+                                    class="mt-1 space-y-1 text-xs text-[#64748B] tabular-nums"
+                                >
+                                    <li
+                                        v-for="order in promotionLock.orders"
+                                        :key="order.public_token"
+                                    >
+                                        {{ order.plan_name || 'Promotion' }} ({{ order.status }})
+                                        <template v-if="order.promotion_date">
+                                            · {{ formatDisplayDate(order.promotion_date) }}
+                                        </template>
+                                        <template v-if="order.promotion_ends_at">
+                                            to {{ formatDisplayDate(order.promotion_ends_at) }}
+                                        </template>
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="rounded-lg border border-slate-200 bg-white p-6 space-y-5">
                         <FormField
                             id="book-title"
@@ -483,12 +589,60 @@ onBeforeUnmount(() => {
                             </template>
                         </FormField>
 
+                        <FormField
+                            id="book-genre"
+                            label="Genre"
+                            :error="getError('genre_id')"
+                            hint="Used to categorize your book in the catalog and match promotion eligibility."
+                            required
+                        >
+                            <template #default="{ fieldId, hasError }">
+                                <select
+                                    :id="fieldId"
+                                    v-model="form.genre_id"
+                                    :disabled="isGenreLocked || booksStore.genresLoading"
+                                    class="w-full rounded-md border bg-white px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-[#64748B]"
+                                    :class="
+                                        hasError
+                                            ? 'border-rose-400 focus:border-rose-500'
+                                            : 'border-slate-200 focus:border-[#3B499B]'
+                                    "
+                                    @change="clearError('genre_id')"
+                                >
+                                    <option value="" disabled>
+                                        {{ booksStore.genresLoading ? 'Loading genres...' : 'Select a genre' }}
+                                    </option>
+                                    <option
+                                        v-for="genre in availableGenres"
+                                        :key="genre.id"
+                                        :value="String(genre.id)"
+                                    >
+                                        {{ genre._inactiveCurrent ? `${genre.name} (inactive — current)` : genre.name }}
+                                    </option>
+                                </select>
+                                <p v-if="genresLoadError" class="mt-1.5 text-xs text-rose-600" role="alert">
+                                    {{ genresLoadError }}
+                                    <button
+                                        type="button"
+                                        class="ml-1 font-medium underline hover:text-rose-800"
+                                        @click="loadGenres"
+                                    >
+                                        Retry
+                                    </button>
+                                </p>
+                                <p v-if="isGenreLocked" class="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[#475569]">
+                                    <Lock class="h-3.5 w-3.5 shrink-0 text-[#3B499B]" :stroke-width="1.5" />
+                                    <span>Genre is locked while a genre-restricted promotion is active, upcoming, or pending.</span>
+                                </p>
+                            </template>
+                        </FormField>
+
                         <div class="grid gap-5 sm:grid-cols-2">
                             <FormField
                                 id="book-price"
                                 label="List price (USD)"
                                 :error="getError('price')"
-                                hint="Between $0.00 and $999.99."
+                                hint="Between $0.00 and $999.99. Enter $0.00 for free books (eligible for Perma Free promotions)."
                                 required
                             >
                                 <template #default="{ fieldId, hasError }">
@@ -503,8 +657,9 @@ onBeforeUnmount(() => {
                                             step="0.01"
                                             min="0"
                                             max="999.99"
+                                            :disabled="isPriceLocked"
                                             placeholder="14.99"
-                                            class="w-full rounded-md border bg-white py-2 pl-7 pr-3.5 text-sm text-[#0F172A] tabular-nums placeholder:text-[#64748B] focus:outline-none"
+                                            class="w-full rounded-md border bg-white py-2 pl-7 pr-3.5 text-sm text-[#0F172A] tabular-nums placeholder:text-[#64748B] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-[#64748B]"
                                             :class="
                                                 hasError
                                                     ? 'border-rose-400 focus:border-rose-500'
@@ -513,6 +668,10 @@ onBeforeUnmount(() => {
                                             @input="clearError('price')"
                                         />
                                     </div>
+                                    <p v-if="isPriceLocked" class="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[#475569]">
+                                        <Lock class="h-3.5 w-3.5 shrink-0 text-[#3B499B]" :stroke-width="1.5" />
+                                        <span>Price is locked at $0.00 while a free-book promotion is active, upcoming, or pending.</span>
+                                    </p>
                                 </template>
                             </FormField>
 
@@ -526,7 +685,8 @@ onBeforeUnmount(() => {
                                     <select
                                         :id="fieldId"
                                         v-model="form.status"
-                                        class="w-full rounded-md border bg-white px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none"
+                                        :disabled="isStatusLocked"
+                                        class="w-full rounded-md border bg-white px-3.5 py-2 text-sm text-[#0F172A] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-[#64748B]"
                                         :class="
                                             hasError
                                                 ? 'border-rose-400 focus:border-rose-500'
@@ -537,6 +697,10 @@ onBeforeUnmount(() => {
                                         <option value="published">Published (visible & promotable)</option>
                                         <option value="draft">Draft (private to your desk)</option>
                                     </select>
+                                    <p v-if="isStatusLocked" class="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[#475569]">
+                                        <Lock class="h-3.5 w-3.5 shrink-0 text-[#3B499B]" :stroke-width="1.5" />
+                                        <span>Status cannot be changed while a promotion is active, upcoming, or pending.</span>
+                                    </p>
                                 </template>
                             </FormField>
                         </div>

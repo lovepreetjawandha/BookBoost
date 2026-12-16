@@ -19,6 +19,10 @@ export const useAdminStore = defineStore('admin', () => {
     const subscribersMeta = ref(null);
     const subscribersLoading = ref(false);
 
+    const genres = ref([]);
+    const genresMeta = ref(null);
+    const genresLoading = ref(false);
+
     const replyLoading = ref(false);
 
     async function fetchAuthors({ page = 1, per_page = 12 } = {}) {
@@ -108,6 +112,68 @@ export const useAdminStore = defineStore('admin', () => {
         }
     }
 
+    function sortGenres(list) {
+        return [...list].sort(
+            (a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')) || Number(a.id) - Number(b.id),
+        );
+    }
+
+    async function fetchGenres() {
+        genresLoading.value = true;
+
+        try {
+            const response = await api.get('/admin/genres');
+            genres.value = response.data?.data ?? [];
+            genresMeta.value = response.data?.meta ?? null;
+            return genres.value;
+        } finally {
+            genresLoading.value = false;
+        }
+    }
+
+    async function createGenre(payload) {
+        const response = await api.post('/admin/genres', payload);
+        const created = response.data?.data ?? null;
+
+        if (created) {
+            genres.value = sortGenres([
+                ...genres.value,
+                { books_count: created.books_count ?? 0, ...created },
+            ]);
+        }
+
+        return created;
+    }
+
+    async function updateGenre(genreId, payload) {
+        const response = await api.patch(
+            `/admin/genres/${encodeURIComponent(genreId)}`,
+            payload,
+        );
+        const updated = response.data?.data ?? null;
+
+        if (updated) {
+            genres.value = sortGenres(
+                genres.value.map((genre) =>
+                    genre.id === updated.id
+                        ? {
+                              ...genre,
+                              ...updated,
+                              books_count: updated.books_count ?? genre.books_count ?? 0,
+                          }
+                        : genre,
+                ),
+            );
+        }
+
+        return updated;
+    }
+
+    async function deleteGenre(genreId) {
+        await api.delete(`/admin/genres/${encodeURIComponent(genreId)}`);
+        genres.value = genres.value.filter((genre) => genre.id !== genreId);
+    }
+
     return {
         authors,
         authorsMeta,
@@ -121,11 +187,18 @@ export const useAdminStore = defineStore('admin', () => {
         subscribers,
         subscribersMeta,
         subscribersLoading,
+        genres,
+        genresMeta,
+        genresLoading,
         replyLoading,
         fetchAuthors,
         fetchOrders,
         fetchInquiries,
         replyToInquiry,
         fetchSubscribers,
+        fetchGenres,
+        createGenre,
+        updateGenre,
+        deleteGenre,
     };
 });
