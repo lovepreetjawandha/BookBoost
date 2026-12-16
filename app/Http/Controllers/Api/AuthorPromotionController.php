@@ -50,7 +50,7 @@ class AuthorPromotionController extends Controller
         Book $book,
         PromotionEligibilityService $eligibilityService,
     ): JsonResponse {
-        $this->authorize('view', $book);
+        $this->authorize('update', $book);
 
         $today = $eligibilityService->serverToday();
         $todayString = $today->toDateString();
@@ -157,7 +157,7 @@ class AuthorPromotionController extends Controller
      */
     public function cancel(PromotionOrder $order, CancelPendingPromotionOrderAction $cancelOrder): JsonResponse
     {
-        $this->authorize('cancel', $order);
+        $this->authorize('confirm', $order);
 
         $cancelledOrder = $cancelOrder->execute($order);
         $cancelledOrder->load([

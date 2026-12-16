@@ -41,12 +41,4 @@ class PromotionOrderPolicy
     {
         return $user->isAuthor() && $order->user_id === $user->id;
     }
-
-    /**
-     * Determine whether the user can cancel the given pending promotion order.
-     */
-    public function cancel(User $user, PromotionOrder $order): bool
-    {
-        return $user->isAuthor() && $order->user_id === $user->id;
-    }
 }
